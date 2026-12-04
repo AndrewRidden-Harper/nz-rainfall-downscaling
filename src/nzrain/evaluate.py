@@ -464,9 +464,11 @@ def score_point(
         scores[area] = s
 
     # RALSD, for the whole grid only. `psd` gives each dataset's power spectrum:
-    # how much of the maps' variation is at each spatial scale, from the whole
-    # grid down to two cells, averaged over the days. `ralsd` compares the two
-    # spectra. A prediction that is too smooth has too little power at small scales.
+    # how much of the maps' variation is at each spatial scale, averaged over
+    # the days. The scales run from the whole grid down to two cells along the
+    # rows and columns, and to about 1.4 cells along the diagonals. `ralsd`
+    # compares the two spectra. A prediction that is too smooth has too little
+    # power at small scales; one with cell-to-cell noise has too much.
     psd_truth, psd_pred = diagnostics.psd(x0, x1, var="pr")
     scores["domain"]["ralsd"] = float(diagnostics.ralsd(psd_truth, psd_pred))
 

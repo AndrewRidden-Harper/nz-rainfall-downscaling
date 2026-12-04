@@ -1,0 +1,191 @@
+"""Measure how much rain is added by setting a network's negative outputs to zero.
+
+A network trained on squared error can output negative numbers, and rain cannot
+be negative, so predictions are made by replacing negative outputs with 0
+(`nzrain.models.predict_rain`). That replacement only ever raises values, so it
+raises the mean. This script measures by how much, for each run given, on the
+early-stopping years (1979 to 1980):
+
+- the mean of the network's raw outputs, against the mean of the true rainfall;
+- the share of raw outputs that are negative;
+- the mean after negative outputs are set to 0.
+
+It prints the results as a table and writes them to ``docs/wet_bias_check.md``.
+Only the fitting years and the early-stopping years are read.
+
+Usage:
+    uv run python scripts/wet_bias_check.py --runs runs/deepesd-mse-seed*
+"""
+
+import argparse
+import json
+from pathlib import Path
+
+import torch
+
+from nzrain.data import load_static, load_training_split
+from nzrain.models import build_model
+from nzrain.runs import git_commit
+
+
+def output_means(
+    raw: torch.Tensor,
+    truth: torch.Tensor,
+) -> dict:
+    """Summarise a network's raw outputs before and after negatives are set to 0.
+
+    Parameters
+    ----------
+    raw : torch.Tensor, shape (T, H, W)
+        The network's outputs for T days, as they come out: some are negative.
+    truth : torch.Tensor, shape (T, H, W)
+        The rainfall that fell on those days, in mm/day.
+
+    Returns
+    -------
+    dict
+        ``true_mean`` (mm/day), ``raw_mean``, ``negative_share`` (the fraction
+        of outputs below 0), ``clipped_mean`` (the mean after negatives are set
+        to 0), ``raw_bias`` and ``clipped_bias`` (each mean minus the true
+        mean) and ``added`` (``clipped_mean`` minus ``raw_mean``).
+
+    Examples
+    --------
+    Outputs of -1, 1 and 3 mm against a truth of 1 mm everywhere. The raw mean
+    is exactly right; setting the -1 to 0 raises the mean by a third:
+
+    >>> raw = torch.tensor([[[-1.0, 1.0, 3.0]]])
+    >>> truth = torch.ones(1, 1, 3)
+    >>> result = output_means(raw, truth)
+    >>> round(result["raw_bias"], 3), round(result["added"], 3)
+    (0.0, 0.333)
+    """
+    # The means are taken in 64-bit numbers: adding up millions of 32-bit
+    # values loses digits that matter for a difference of a hundredth of a mm.
+    true_mean = truth.double().mean().item()
+    raw_mean = raw.double().mean().item()
+
+    # Replace negative outputs by 0, as `predict_rain` does, and average again.
+    clipped_mean = raw.clamp(min=0).double().mean().item()
+
+    return {
+        "true_mean": true_mean,
+        "raw_mean": raw_mean,
+        # `raw < 0` is True or False per value; its mean is the share of Trues.
+        "negative_share": (raw < 0).double().mean().item(),
+        "clipped_mean": clipped_mean,
+        "raw_bias": raw_mean - true_mean,
+        "clipped_bias": clipped_mean - true_mean,
+        "added": clipped_mean - raw_mean,
+    }
+
+
+def report(rows: list[dict], commit: str) -> str:
+    """Write the results as a short Markdown document.
+
+    Parameters
+    ----------
+    rows : list of dict
+        One result of `output_means` per run, each with the run's ``name`` added.
+    commit : str
+        The Git commit of the code that made the table, for the record.
+
+    Returns
+    -------
+    str
+        The document's text: what was measured, one table row per run, and a
+        last row with the mean over the runs.
+    """
+    # The columns to average over the runs for the last row.
+    keys = ["raw_mean", "raw_bias", "negative_share", "clipped_mean", "clipped_bias", "added"]
+    mean = {key: sum(row[key] for row in rows) / len(rows) for key in keys}
+
+    lines = [
+        "# Where the networks' wet bias comes from",
+        "",
+        "A network trained on squared error can output negative numbers. Predictions are",
+        "made by setting those to 0, which can only raise the mean. The table shows, for",
+        "each run, the mean of the raw outputs and the mean after negative outputs are set",
+        "to 0, on the early-stopping years (1979 to 1980). The true mean rainfall of those",
+        f"years is {rows[0]['true_mean']:.3f} mm/day. Produced by `scripts/wet_bias_check.py`.",
+        "",
+        "| Run | Raw mean | Raw bias | Share negative | Mean after setting to 0 | Bias after "
+        "| Added by setting to 0 |",
+        "|---|---|---|---|---|---|---|",
+    ]
+
+    def table_row(name: str, r: dict) -> str:
+        """Format one row of the table: means in mm/day, the share in percent."""
+        return (
+            f"| {name} | {r['raw_mean']:.3f} | {r['raw_bias']:+.3f} | "
+            f"{100 * r['negative_share']:.1f}% | {r['clipped_mean']:.3f} | "
+            f"{r['clipped_bias']:+.3f} | {r['added']:+.3f} |"
+        )
+
+    # One row per run, then the mean over the runs.
+    lines += [table_row(row["name"], row) for row in rows]
+    lines.append(table_row(f"Mean of {len(rows)} runs", mean))
+
+    lines += [
+        "",
+        "Means and biases are in mm/day, over all days and all cells of the domain. A bias",
+        "is the mean minus the true mean.",
+        "",
+        f"Code at commit `{commit}`.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def main() -> None:
+    """Measure each run given on the command line, print the table and save it."""
+    parser = argparse.ArgumentParser(description="Raw outputs against outputs with negatives at 0.")
+    parser.add_argument("--runs", type=Path, nargs="+", required=True, help="run folders")
+    parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    parser.add_argument(
+        "--data-dir", type=Path, default=Path.home() / "data/cordex-ml-bench/NZ_domain"
+    )
+    parser.add_argument("--out", type=Path, default=Path("docs/wet_bias_check.md"))
+    args = parser.parse_args()
+    device = torch.device(args.device)
+
+    # The early-stopping years, with scaled inputs, and the terrain (for
+    # networks that use it), moved to the device.
+    _, val, _ = load_training_split(args.data_dir)
+    terrain, terrain64, _ = load_static(args.data_dir)
+    val = val.to(device)
+    terrain, terrain64 = terrain.to(device), terrain64.to(device)
+
+    rows = []
+    for run in sorted(args.runs):
+        # The run's settings say which network to build.
+        config = json.loads((run / "config.json").read_text())
+
+        # This check is about networks that output rain directly.
+        if config["kind"] != "mse":
+            raise SystemExit(f"{run.name}: the check is for kind 'mse', not {config['kind']!r}.")
+
+        # Build the network and fill it with the saved weights of its best epoch.
+        model = build_model(config["model"])
+        model.load_state_dict(torch.load(run / "checkpoints" / "best.pt", map_location=device))
+        model.to(device)
+        model.eval()
+
+        # The raw outputs for every day, without recording gradients. `[:, 0]`
+        # drops the channel axis: (T, 1, H, W) becomes (T, H, W).
+        with torch.no_grad():
+            raw = model(val.x, terrain, terrain64)[:, 0]
+
+        rows.append({"name": run.name, **output_means(raw, val.y)})
+
+    # Show the table and save it.
+    text = report(rows, git_commit())
+    print(text)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(text)
+    print(f"saved to {args.out}")
+
+
+# Run `main` only when this file is run as a program, not when it is imported.
+if __name__ == "__main__":
+    main()
