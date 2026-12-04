@@ -393,6 +393,13 @@ class UNet(nn.Module):
 
     With the default sizes the network has 565,505 weights (565,539 with three
     outputs), about an eighth of DeepESD's.
+
+    At the edges of the target area the two doublings have nothing beyond the
+    last point to blend with, so they repeat the edge value (see
+    `double_grid`). The features under the outermost three rainfall cells on
+    each side are therefore those of places slightly further in: by 1.5, 0.75
+    and 0.25 of a cell, counting from the edge. Everywhere else they are in
+    place.
     """
 
     # The sampling grid set up in `__init__`, declared here so that tools which
@@ -488,8 +495,11 @@ class UNet(nn.Module):
         # convolve. Shape: (B, 64, 8, 8).
         e8 = self.enc_8(F.max_pool2d(e16, kernel_size=2))
 
-        # Halve and convolve again. Each value now summarises a quarter of the
-        # input grid's width. Shape: (B, 128, 4, 4).
+        # Halve and convolve again. Each of the 4 x 4 cells now stands for a
+        # quarter of the input grid's width and height. Its value, though, can
+        # depend on inputs from anywhere on the 16 x 16 grid: every convolution
+        # and every halving widens the area that a value draws on, and by here
+        # that area is wider than the grid. Shape: (B, 128, 4, 4).
         e4 = self.enc_4(F.max_pool2d(e8, kernel_size=2))
 
         # ------------------------------------- stage 2: back up to 16 x 16

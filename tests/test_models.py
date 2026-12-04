@@ -418,11 +418,12 @@ def random_inputs(n_days: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor
 
 
 def test_unet_shape_and_params():
-    """Check the U-Net's output shape and that its size is within the design's range.
+    """Check the U-Net's output shape and its exact number of weights.
 
     The design asks for about 0.2 to 0.6 million weights: far fewer than
     DeepESD's 4.2 million, because a convolution reuses the same few weights at
-    every position.
+    every position. The exact counts are the ones the documents quote, so a
+    change to any layer's size shows up here.
     """
     torch.manual_seed(0)
     model = UNet()
@@ -431,9 +432,14 @@ def test_unet_shape_and_params():
     # One map per day with a channel axis of length 1, on the 128 x 128 grid.
     assert model(x, terrain, terrain64).shape == (2, 1, 128, 128)
 
-    # Count the weights.
+    # Count the weights: 565,505 with one output, inside the design's range.
     n_params = sum(p.numel() for p in model.parameters())
+    assert n_params == 565_505
     assert 0.2e6 < n_params < 0.6e6
+
+    # With three outputs only the last layer grows: 2 more outputs, each with
+    # 16 weights and 1 offset, is 34 more.
+    assert sum(p.numel() for p in UNet(n_out=3).parameters()) == 565_539
 
 
 def test_unet_distribution_outputs_are_valid_parameters():

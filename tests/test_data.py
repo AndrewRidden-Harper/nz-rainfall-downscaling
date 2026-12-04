@@ -242,6 +242,9 @@ def test_grid_constants_match_the_data_files():
     and confirms that the numbers are right, that both grids are evenly spaced
     (so first and last are enough to know every cell), that latitude rises with
     the row number, and that all periods and the terrain share the same grids.
+
+    It runs only on a machine that has the data files. On the CI machine, which
+    has none, it is skipped, so a green CI run says nothing about these numbers.
     """
 
     def check(path: Path, lat_ends: tuple[float, float], lon_ends: tuple[float, float], n: int):
