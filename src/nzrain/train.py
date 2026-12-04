@@ -33,9 +33,11 @@ from nzrain.losses import bernoulli_gamma_nll
 from nzrain.models import build_model
 from nzrain.runs import save_run
 
-# The learning rate each network starts from, unless one is given on the command
-# line. 1e-4 is the value in the benchmark's DeepESD script.
-DEFAULT_LR = {"deepesd": 1e-4}
+# The learning rate each network uses, unless one is given on the command line.
+# DeepESD's was chosen on the early-stopping years from five candidates (see
+# docs/lr_sweep.md). The benchmark's own DeepESD script uses 1e-4, which trains
+# more slowly and stops at a higher loss here.
+DEFAULT_LR = {"deepesd": 3e-4}
 
 
 @dataclass
@@ -55,8 +57,9 @@ class TrainConfig:
         training becomes unstable; too small and it is slow.
     batch_size : int, default 32
         Number of days in each batch.
-    max_epochs : int, default 50
-        The most passes through the fitting days that training may make.
+    max_epochs : int, default 300
+        The most passes through the fitting days that training may make. It is
+        set high enough that early stopping, not this limit, ends a run.
     patience : int, default 5
         Stop after this many epochs in a row without a new lowest loss on the
         early-stopping years.
@@ -75,7 +78,7 @@ class TrainConfig:
     kind: Literal["mse", "bg"]
     lr: float
     batch_size: int = 32
-    max_epochs: int = 50
+    max_epochs: int = 300
     patience: int = 5
     clip_norm: float = 1.0
     seed: int = 0

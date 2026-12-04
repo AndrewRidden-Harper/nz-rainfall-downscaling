@@ -58,13 +58,13 @@ def test_time_training_does_not_change_the_settings(tiny_data_dir):
     def model_fn() -> torch.nn.Module:
         return DeepESD(in_hw=(4, 4), out_hw=(8, 8))
 
-    # Settings that say "cuda" and 50 epochs; the timing below asks for "cpu".
+    # Settings that say "cuda" and 300 epochs; the timing below asks for "cpu".
     cfg = TrainConfig(model="deepesd", kind="mse", lr=1e-3, batch_size=16, device="cuda")
     time_training(cfg, model_fn, fit, val, device="cpu", n_epochs=1)
 
     # The original settings are untouched.
     assert cfg.device == "cuda"
-    assert cfg.max_epochs == 50
+    assert cfg.max_epochs == 300
     assert cfg.patience == 5
 
 
