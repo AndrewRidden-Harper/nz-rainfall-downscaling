@@ -12,13 +12,14 @@ For every model and score it reports:
 It reads the scores from each run's ``scores.json`` and the values saved for
 the bootstrap from ``~/data/cordex-ml-bench/outputs/<run>/``. It scores nothing
 itself, so it can be run as often as needed. The summary is saved as a JSON
-file and printed as Markdown tables.
+file and printed as Markdown tables, after a table of the training runs.
 
 Usage:
     uv run python scripts/summarise.py --period test_hist --runs runs/deepesd-mse-seed*
 """
 
 import argparse
+import csv
 import json
 import re
 import time
@@ -208,6 +209,77 @@ def area_table(area: str, baseline: str, models: dict, differences: dict) -> str
     return "\n".join(lines)
 
 
+def training_row(name: str, lr: float, history: list[dict]) -> str:
+    """Write one training run as a row of a Markdown table.
+
+    Parameters
+    ----------
+    name : str
+        The run's name.
+    lr : float
+        Its learning rate.
+    history : list of dict
+        The run's training curve, one dict per epoch as read from its
+        ``history.csv``: ``epoch``, ``fit_loss``, ``val_loss`` and ``seconds``,
+        all as text.
+
+    Returns
+    -------
+    str
+        The run's name, its learning rate, the number of epochs it ran, the
+        epoch with the lowest loss on the early-stopping years, that loss, and
+        the run's training time in seconds.
+
+    Examples
+    --------
+    >>> curve = [
+    ...     {"epoch": "1", "fit_loss": "60.0", "val_loss": "50.0", "seconds": "0.5"},
+    ...     {"epoch": "2", "fit_loss": "40.0", "val_loss": "30.25", "seconds": "0.5"},
+    ...     {"epoch": "3", "fit_loss": "35.0", "val_loss": "31.0", "seconds": "0.5"},
+    ... ]
+    >>> training_row("net-seed0", 0.0003, curve)
+    '| net-seed0 | 3e-04 | 3 | 2 | 30.25 | 1.5 |'
+    """
+    # The epoch whose loss on the early-stopping years is lowest: the one kept.
+    best = min(history, key=lambda row: float(row["val_loss"]))
+
+    # The time of all epochs together.
+    seconds = sum(float(row["seconds"]) for row in history)
+
+    return (
+        f"| {name} | {lr:.0e} | {len(history)} | {best['epoch']} "
+        f"| {float(best['val_loss']):.2f} | {seconds:.1f} |"
+    )
+
+
+def training_table(runs: list[Path]) -> str:
+    """Write the training runs as a Markdown table, one row per run.
+
+    Parameters
+    ----------
+    runs : list of Path
+        The runs' folders, each with a ``config.json`` and a ``history.csv``.
+
+    Returns
+    -------
+    str
+        The table. The loss is the mean squared error on the early-stopping
+        years, in mm squared.
+    """
+    lines = [
+        "| Run | Learning rate | Epochs run | Best epoch | Lowest early-stopping loss | Seconds |",
+        "|---|---|---|---|---|---|",
+    ]
+    for run in runs:
+        # The run's settings and its training curve.
+        config = json.loads((run / "config.json").read_text())
+        with (run / "history.csv").open() as f:
+            history = list(csv.DictReader(f))
+        lines.append(training_row(run.name, config["lr"], history))
+
+    return "\n".join(lines)
+
+
 def main() -> None:
     """Summarise the runs given on the command line."""
     parser = argparse.ArgumentParser(description="Summarise the scores of one period.")
@@ -301,7 +373,9 @@ def main() -> None:
 
     # -------------------------------------------------------------- report
 
-    print(f"{years_text}, {n_days} days scored; {args.n_boot} bootstrap replicates")
+    print("### Training runs\n")
+    print(training_table(args.runs))
+    print(f"\n{years_text}, {n_days} days scored; {args.n_boot} bootstrap replicates")
     for area in AREAS:
         title = "Whole domain" if area == "domain" else "Land only"
         print(f"\n### {title}\n")
