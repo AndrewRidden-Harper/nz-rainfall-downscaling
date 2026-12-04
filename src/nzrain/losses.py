@@ -1,17 +1,25 @@
-"""The Bernoulli-gamma distribution for daily rainfall.
+"""Bernoulli-gamma distribution for daily rainfall: loss, mean and random draws.
 
-A day is wet when rain exceeds WET_THRESHOLD (1 mm). The model gives, for every
-grid cell, the probability p of a wet day, and the shape alpha and scale beta of a
-gamma distribution for the amount above the threshold on wet days. This follows
-Baño-Medina et al. (2020), after Cannon (2008).
+The model's picture of one grid cell on one day has two parts:
 
-`params` tensors are [B, 3, H, W] holding (p, alpha, beta), already constrained by
-the model to 0 < p < 1 and alpha, beta > 0.
+1. A weighted coin flip (the Bernoulli part): the day is "wet" with probability
+   ``p``. Wet means more than ``WET_THRESHOLD`` (1 mm) of rain.
+2. If the day is wet, an amount (the gamma part): the rain *above* the threshold
+   follows a gamma distribution with shape ``alpha`` and scale ``beta``.
+
+A dry day counts as exactly 0 mm. This follows Baño-Medina et al. (2020), after
+Cannon (2008).
+
+Every function here takes the three parameters stacked in one tensor, ``params``,
+of shape (B, 3, H, W): B days, then the three maps (p, alpha, beta), then the
+grid's H rows and W columns. The network guarantees 0 < p < 1 and alpha, beta > 0.
 """
 
 import torch
 
-WET_THRESHOLD = 1.0  # mm/day
+# Rain above this many mm in a day counts as a "wet day". 1 mm is the usual
+# threshold in climate indices, and it keeps climate-model drizzle out of the gamma.
+WET_THRESHOLD = 1.0
 
 
 def bernoulli_gamma_nll(
@@ -20,33 +28,128 @@ def bernoulli_gamma_nll(
     threshold: float = WET_THRESHOLD,
     eps: float = 1e-6,
 ) -> torch.Tensor:
-    """Mean negative log-likelihood of `rain` [B, H, W] (mm/day) under `params`."""
-    params, rain = params.float(), rain.float()  # always 32-bit, even under mixed precision
-    p, alpha, beta = params[:, 0], params[:, 1], params[:, 2]
-    wet = rain > threshold
-    y = torch.clamp(rain - threshold, min=0.0)  # amount above the threshold
+    """Compute the mean negative log-likelihood of rainfall under the model.
 
+    This is the training loss of the distribution model. For each cell and day it
+    asks: how probable did the predicted (p, alpha, beta) make the rain that fell?
+    Minimising it is maximum-likelihood fitting of the network's weights.
+
+    Parameters
+    ----------
+    params : torch.Tensor, shape (B, 3, H, W)
+        Predicted wet-day probability ``p``, gamma shape ``alpha`` and gamma scale
+        ``beta`` (mm), for every day and grid cell.
+    rain : torch.Tensor, shape (B, H, W)
+        Rainfall that actually fell, in mm/day.
+    threshold : float, default WET_THRESHOLD
+        Rain above this (mm) counts as a wet day.
+    eps : float, default 1e-6
+        Small number added inside logarithms so that log(0) can never occur.
+
+    Returns
+    -------
+    torch.Tensor, scalar
+        The loss: minus the log-likelihood, averaged over all days and cells.
+        Lower is better. It can be negative, because wet days contribute a
+        probability *density*, which can exceed 1.
+
+    Notes
+    -----
+    For one cell and day, with ``y = rain - threshold``:
+
+    - dry day (``rain <= threshold``): ``log L = log(1 - p)``
+    - wet day: ``log L = log(p) + log f(y; alpha, beta)``, where the gamma
+      log-density is
+      ``(alpha - 1) log(y) - alpha log(beta) - log Gamma(alpha) - y / beta``
+
+    Cells and days are treated as independent given the inputs, so their
+    log-likelihoods add up. We take the mean, not the sum, so that the value does
+    not depend on the batch size.
+    """
+    # Force 32-bit floats. A mixed-precision run could hand us 16-bit numbers, which
+    # are not accurate enough for the logarithms and the log-gamma function below.
+    params, rain = params.float(), rain.float()
+
+    # Split the model's output into its three maps, each of shape (B, H, W).
+    p = params[:, 0]  # probability that the day is wet
+    alpha = params[:, 1]  # gamma shape: below 1 favours light rain, above 1 gives a hump
+    beta = params[:, 2]  # gamma scale in mm: stretches the amounts
+
+    # True where the day was wet. Exactly 1.0 mm counts as dry.
+    wet = rain > threshold
+
+    # Amount above the threshold. Subtracting moves the gamma's starting point from
+    # 0 mm to the threshold, where wet rain begins. Dry days would give a negative
+    # number, and log(negative) is "not a number", so clamp them to 0. Their gamma
+    # term is thrown away below in any case.
+    y = torch.clamp(rain - threshold, min=0.0)
+
+    # Log-likelihood of a dry day: the log of the probability (1 - p) of a dry day.
     dry_ll = torch.log(1 - p + eps)
+
+    # Log-likelihood of a wet day: log(p) for "it was wet", plus the gamma
+    # log-density of the amount y, written out term by term.
     wet_ll = (
-        torch.log(p + eps)
-        + (alpha - 1) * torch.log(y + eps)
-        - alpha * torch.log(beta)
-        - torch.lgamma(alpha)
-        - y / beta
+        torch.log(p + eps)  # log of the probability that the day is wet
+        + (alpha - 1) * torch.log(y + eps)  # from y^(alpha - 1) in the gamma density
+        - alpha * torch.log(beta)  # from the normalising constant beta^alpha
+        - torch.lgamma(alpha)  # from the normalising constant Gamma(alpha)
+        - y / beta  # from exp(-y / beta): very heavy rain is ever less likely
     )
-    return -torch.where(wet, wet_ll, dry_ll).mean()
+
+    # For each cell and day, keep the term that matches what actually happened.
+    log_likelihood = torch.where(wet, wet_ll, dry_ll)
+
+    # Average over all cells and days, and flip the sign, because a loss is minimised.
+    return -log_likelihood.mean()
 
 
 def bg_mean(params: torch.Tensor, threshold: float = WET_THRESHOLD) -> torch.Tensor:
-    """Expected rainfall [B, H, W], used as the model's single-value prediction.
+    """Compute the expected rainfall, the model's single-value prediction.
 
-    By the law of total expectation, with dry days predicted as exactly 0:
+    Parameters
+    ----------
+    params : torch.Tensor, shape (B, 3, H, W)
+        Predicted wet-day probability ``p``, gamma shape ``alpha`` and gamma scale
+        ``beta`` (mm), for every day and grid cell.
+    threshold : float, default WET_THRESHOLD
+        Rain above this (mm) counts as a wet day.
+
+    Returns
+    -------
+    torch.Tensor, shape (B, H, W)
+        Expected rainfall in mm/day for every day and grid cell.
+
+    Notes
+    -----
+    By the law of total expectation, with dry days predicted as exactly 0::
+
         E[R] = P(dry) * E[R | dry] + P(wet) * E[R | wet]
-             = (1 - p) * 0 + p * (threshold + alpha * beta)
-    where alpha * beta is the mean of the gamma (the amount above the threshold).
+             = (1 - p) * 0         + p * (threshold + alpha * beta)
+
+    ``alpha * beta`` is the mean of the gamma: the average amount above the
+    threshold on a wet day. A map of this average is smoother than any single
+    day's rain, because it never shows the dry cells or the rare very heavy falls
+    that individual random draws do.
+
+    Examples
+    --------
+    A cell with a 40% chance of rain, where wet days average 1 + 0.8 * 10 = 9 mm:
+
+    >>> params = torch.tensor([0.4, 0.8, 10.0]).view(1, 3, 1, 1)
+    >>> bg_mean(params)
+    tensor([[[3.6000]]])
     """
-    p, alpha, beta = params[:, 0], params[:, 1], params[:, 2]
-    return p * (threshold + alpha * beta)
+    # Split the model's output into its three maps, each of shape (B, H, W).
+    p = params[:, 0]  # probability that the day is wet
+    alpha = params[:, 1]  # gamma shape
+    beta = params[:, 2]  # gamma scale in mm
+
+    # Average rain on a wet day: the threshold plus the gamma's mean, alpha * beta.
+    wet_day_mean = threshold + alpha * beta
+
+    # Weight by the chance of a wet day. Dry days add nothing: they count as 0 mm.
+    return p * wet_day_mean
 
 
 def bg_sample(
@@ -55,17 +158,64 @@ def bg_sample(
     generator: torch.Generator,
     threshold: float = WET_THRESHOLD,
 ) -> torch.Tensor:
-    """Draw `n` rainfall fields [n, B, H, W]; each cell is drawn independently."""
-    p, alpha, beta = params[:, 0], params[:, 1], params[:, 2]
+    """Draw random rainfall fields from the predicted distribution.
+
+    Each draw follows the two-part recipe: flip the wet-or-dry coin, and if it
+    comes up wet, draw an amount from the gamma and add the threshold.
+
+    Parameters
+    ----------
+    params : torch.Tensor, shape (B, 3, H, W)
+        Predicted wet-day probability ``p``, gamma shape ``alpha`` and gamma scale
+        ``beta`` (mm), for every day and grid cell.
+    n : int
+        Number of draws to make for every day and grid cell.
+    generator : torch.Generator
+        Source of randomness. The same seed gives the same draws, which makes
+        results reproducible. It must live on the same device as ``params``.
+    threshold : float, default WET_THRESHOLD
+        Rain above this (mm) counts as a wet day.
+
+    Returns
+    -------
+    torch.Tensor, shape (n, B, H, W)
+        Rainfall draws in mm/day. Dry draws are exactly 0; wet draws are above
+        the threshold.
+
+    Notes
+    -----
+    Every grid cell is drawn independently of its neighbours. Each cell's own
+    distribution is respected, but a map of draws looks speckled: real rain comes
+    in connected bands, and nothing here makes neighbouring cells rain together.
+    """
+    # Split the model's output into its three maps, each of shape (B, H, W).
+    p = params[:, 0]  # probability that the day is wet
+    alpha = params[:, 1]  # gamma shape
+    beta = params[:, 2]  # gamma scale in mm
+
+    # Shape of the result: n draws for each of the (B, H, W) days and cells.
     shape = (n, *p.shape)
+
+    # The coin flip. A uniform random number in [0, 1) is below p with probability p,
+    # so `wet` is True with exactly the predicted chance of a wet day.
     wet = torch.rand(shape, generator=generator, device=p.device) < p
 
-    # torch's gamma sampler takes no generator, so seed a private copy of the
-    # global random state from `generator` and restore it afterwards.
+    # PyTorch's gamma sampler cannot take a generator; it only uses PyTorch's global
+    # random state. So draw one seed from our generator...
     seed = int(torch.randint(2**62, (1,), generator=generator, device=p.device).item())
+
+    # ...list the graphics card's random state for saving, if we are on the card...
     devices = [p.device] if p.device.type == "cuda" else []
+
+    # ...and inside this block, work on a temporary copy of the global random state.
+    # Leaving the block restores the original, so the rest of the program is untouched.
     with torch.random.fork_rng(devices=devices):
+        # Seed the temporary state, so the gamma draws are reproducible.
         torch.manual_seed(seed)
+
+        # Draw n amounts above the threshold for every cell. PyTorch's Gamma takes
+        # a rate, which is 1 / scale.
         amount = torch.distributions.Gamma(alpha, rate=1 / beta).sample((n,))
 
+    # Wet draws get the threshold plus the gamma amount; dry draws are exactly 0.
     return torch.where(wet, threshold + amount, torch.zeros_like(amount))
