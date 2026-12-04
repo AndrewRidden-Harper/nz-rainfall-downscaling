@@ -166,6 +166,42 @@ def area_mean(field: torch.Tensor, mask: torch.Tensor | None) -> torch.Tensor:
     return field[..., mask].mean(dim=-1)
 
 
+def year_picks(n_years: int, n_boot: int, seed: int) -> np.ndarray:
+    """Draw the years of every bootstrap replicate.
+
+    Each replicate is an alternative test period: as many years as the real
+    one, drawn at random with replacement, so a year can appear twice or not
+    at all.
+
+    Parameters
+    ----------
+    n_years : int
+        Number of distinct years in the period.
+    n_boot : int
+        Number of replicates.
+    seed : int
+        Seed for the random draws.
+
+    Returns
+    -------
+    numpy.ndarray of int, shape (n_boot, n_years)
+        Each row lists one replicate's years, as positions 0 to n_years - 1 in
+        the sorted list of the period's years.
+
+    Notes
+    -----
+    Every bootstrap in this project draws its years here. The same seed and the
+    same number of years therefore give the same replicates for every score and
+    every model, which is what makes paired comparisons possible: two models
+    are compared on exactly the same resampled periods.
+    """
+    # A random number generator with a fixed seed, for reproducible draws.
+    rng = np.random.default_rng(seed)
+
+    # For each replicate (row), pick as many years as there are, with replacement.
+    return rng.integers(0, n_years, size=(n_boot, n_years))
+
+
 def bootstrap_years(
     per_day: torch.Tensor,
     years: np.ndarray,
@@ -216,12 +252,10 @@ def bootstrap_years(
     year_sum = np.bincount(inverse, weights=values)
     year_count = np.bincount(inverse).astype(float)
 
-    # A random number generator with a fixed seed, for reproducible draws.
-    rng = np.random.default_rng(seed)
-
-    # For each replicate (row), pick as many years as there are, with replacement.
-    # Each entry is a position in `unique`; a year can appear twice or not at all.
-    picks = rng.integers(0, len(unique), size=(n_boot, len(unique)))
+    # The years of each replicate (row): as many as there are, drawn with
+    # replacement. Each entry is a position in `unique`; a year can appear twice
+    # or not at all.
+    picks = year_picks(len(unique), n_boot, seed)
 
     # Mean score of each replicate: total score of its chosen years divided by their
     # total number of days. This equals the mean over all their days stacked together.

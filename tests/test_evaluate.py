@@ -15,6 +15,8 @@ from nzrain.benchmark import diagnostics
 from nzrain.climatology import fit_climatology
 from nzrain.data import Period, load_period, load_training_split
 from nzrain.evaluate import (
+    bootstrap_cell_scores,
+    cell_scores_from_years,
     climatology_crps,
     load_evaluation_period,
     predict_period,
@@ -42,6 +44,18 @@ POINT_SCORES = [
     "bias_rx1day",
     "abs_bias_rx1day",
     "wasserstein",
+]
+
+
+# The scores that are computed cell by cell, and so can be rebuilt from yearly maps.
+CELL_SCORES = [
+    "rmse",
+    "bias_mean",
+    "abs_bias_mean",
+    "bias_sdii",
+    "abs_bias_sdii",
+    "bias_rx1day",
+    "abs_bias_rx1day",
 ]
 
 
@@ -498,3 +512,112 @@ def test_load_evaluation_period_scales_with_fitting_statistics(tiny_data_dir):
 
     # The rainfall is never scaled.
     assert torch.equal(period.y, raw.y)
+
+
+def noisy_prediction(period: Period, seed: int = 1) -> torch.Tensor:
+    """Make a prediction with errors: the truth times random factors.
+
+    Parameters
+    ----------
+    period : Period
+        The period to predict.
+    seed : int, default 1
+        Seed for the random factors.
+
+    Returns
+    -------
+    torch.Tensor, shape (T, H, W)
+        The period's rainfall with each value multiplied by its own random
+        factor between 0 and 2, so some values are too high and some too low.
+    """
+    generator = torch.Generator().manual_seed(seed)
+    return period.y * 2 * torch.rand(period.y.shape, generator=generator)
+
+
+def test_yearly_maps_reproduce_the_scores():
+    """Check that the yearly maps are enough to recompute the cell-by-cell scores.
+
+    The bootstrap rebuilds RMSE and the three biases from one map per year. With
+    every year counted once, that must give what the benchmark's functions give
+    on the whole period, or the bootstrap would be resampling a different score.
+    """
+    # Three years, with a few days left out for missing inputs.
+    period = toy_period(1979, 1981, n_nan=7)
+    pred = noisy_prediction(period)
+
+    # Put values of exactly 1 mm into the truth and the prediction, on different
+    # days and cells. The benchmark counts a day as wet at 1 mm or more, so
+    # these days must count as wet in the yearly maps too.
+    period.y[::3, :, 0] = 1.0
+    pred[1::4, 0, :] = 1.0
+
+    scores = score_point(pred, period.y, period, LAND)
+
+    # One made-up period that counts each of the three years once.
+    weights = torch.ones(1, 3)
+    rebuilt = cell_scores_from_years(scores["per_year"], weights, LAND)
+
+    # The benchmark's functions work in 32-bit and the yearly maps in 64-bit, so
+    # allow for rounding: 1 part in 100,000, or 0.00001 mm for values near zero.
+    for area in ("domain", "land"):
+        for name in CELL_SCORES:
+            expected = pytest.approx(scores[area][name], rel=1e-5, abs=1e-5)
+            assert rebuilt[area][name].item() == expected, (area, name)
+
+
+def test_year_weights_count_a_year_as_many_times_as_given():
+    """Check a resampled period against the same days put together by hand.
+
+    The weights (2, 0, 1) mean: the first year twice, the second not at all,
+    the third once. The scores must equal those of that longer run of days.
+    """
+    period = toy_period(1979, 1981)
+    pred = noisy_prediction(period)
+    scores = score_point(pred, period.y, period, LAND)
+    rebuilt = cell_scores_from_years(scores["per_year"], torch.tensor([[2, 0, 1]]), LAND)
+
+    # The same period by hand: the days of 1979, of 1979 again, and of 1981.
+    first = torch.from_numpy(period.years == 1979)
+    third = torch.from_numpy(period.years == 1981)
+    error = torch.cat([pred[first], pred[first], pred[third]]) - torch.cat(
+        [period.y[first], period.y[first], period.y[third]]
+    )
+
+    # RMSE over the days at each cell, then the mean over the cells.
+    rmse_map = error.double().square().mean(dim=0).sqrt()
+    assert rebuilt["domain"]["rmse"].item() == pytest.approx(rmse_map.mean().item(), rel=1e-6)
+    assert rebuilt["land"]["rmse"].item() == pytest.approx(rmse_map[LAND].mean().item(), rel=1e-6)
+
+    # The bias of the mean: the mean error at each cell, then over the cells.
+    bias_map = error.double().mean(dim=0)
+    assert rebuilt["domain"]["bias_mean"].item() == pytest.approx(bias_map.mean().item(), abs=1e-9)
+    assert rebuilt["land"]["abs_bias_mean"].item() == pytest.approx(
+        bias_map[LAND].abs().mean().item(), rel=1e-6
+    )
+
+
+def test_bootstrap_of_cell_scores_draws_the_same_years_as_bootstrap_years():
+    """Check that both bootstraps resample the same years for the same seed.
+
+    Over the whole grid, the bias of the mean is also the mean of the daily mean
+    errors, so it can be bootstrapped either way. Both ways must agree replicate
+    by replicate. That shared choice of years is what allows two scores, or two
+    models, to be compared on the same resampled periods.
+    """
+    period = toy_period(1979, 1983)
+    scores = score_point(noisy_prediction(period), period.y, period, LAND)
+
+    # The bootstrap from the yearly maps, in chunks that do not divide evenly.
+    from_years = bootstrap_cell_scores(scores["per_year"], LAND, n_boot=25, seed=4, chunk=10)
+
+    # The bootstrap from the daily values.
+    from_days = bootstrap_years(
+        scores["per_day"]["domain"]["error"], scores["per_day"]["years"].numpy(), n_boot=25, seed=4
+    )
+
+    # One value per replicate for every score, and the two ways agree.
+    assert all(from_years[area][name].shape == (25,) for area in from_years for name in CELL_SCORES)
+    assert torch.allclose(from_years["domain"]["bias_mean"].float(), from_days, atol=1e-5)
+
+    # The replicates differ from each other: years really were resampled.
+    assert from_years["domain"]["rmse"].std() > 0

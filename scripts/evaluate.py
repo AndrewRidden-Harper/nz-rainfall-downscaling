@@ -4,9 +4,9 @@ The script predicts every day of the period, scores the predictions over the
 whole grid and over land, prints the scores and saves them:
 
 - the scores go into ``scores.json`` in the run's folder, under the period's name;
-- the predictions and the values kept for each day (for the bootstrap by year)
-  go into ``~/data/cordex-ml-bench/outputs/<run>/``, outside the repository,
-  because they are large.
+- the predictions and the values kept for each day and for each year (for the
+  bootstrap by year) go into ``~/data/cordex-ml-bench/outputs/<run>/``, outside
+  the repository, because they are large.
 
 By default the period is the early-stopping years, 1979 to 1980. The test
 periods are meant to be scored once, when a model's settings are final, so
@@ -235,6 +235,10 @@ def main() -> None:
         "land": {**point["per_day"]["land"], **crps["per_day"]["land"]},
     }
     torch.save(per_day, out_dir / f"per_day_{label}.pt")
+
+    # The values kept for each year and cell, for the bootstrap of the scores
+    # that are computed cell by cell (RMSE and the three biases).
+    torch.save(point["per_year"], out_dir / f"per_year_{label}.pt")
 
     # A network's predictions, moved to the processor so the file opens
     # anywhere. Climatology's are not saved: they are quick to rebuild.

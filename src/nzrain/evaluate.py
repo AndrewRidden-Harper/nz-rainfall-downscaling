@@ -30,7 +30,7 @@ from nzrain.benchmark import diagnostics, indices
 from nzrain.climatology import Climatology, fit_climatology
 from nzrain.data import Period, load_period, load_training_split
 from nzrain.models import predict_rain
-from nzrain.scores import area_mean, crps_ensemble_chunked
+from nzrain.scores import area_mean, crps_ensemble_chunked, year_picks
 
 # The periods that can be scored. "val" is the early-stopping years, 1979 to
 # 1980. The other two are the test periods, with the names used in `data.FILES`.
@@ -340,6 +340,10 @@ def score_point(
         the error (``error``), of its absolute value (``abs_error``) and of its
         square (``sq_error``).
 
+        ``"per_year"``: values for the bootstrap of the scores that are computed
+        cell by cell, from `_per_year_values`: one map per year of each quantity
+        those scores are built from.
+
     Notes
     -----
     RMSE, the three biases and RALSD are computed by the benchmark's own
@@ -400,6 +404,10 @@ def score_point(
             # The day's mean squared error.
             "sq_error": area_mean(error.square(), mask).cpu(),
         }
+
+    # One map per year of what the cell-by-cell scores are built from, kept for
+    # the bootstrap of those scores.
+    per_year = _per_year_values(pred, truth, years)
 
     # ------------------------------------ the benchmark's scores at each cell
 
@@ -463,7 +471,230 @@ def score_point(
     scores["domain"]["ralsd"] = float(diagnostics.ralsd(psd_truth, psd_pred))
 
     scores["per_day"] = per_day
+    scores["per_year"] = per_year
     return scores
+
+
+def _per_year_values(pred: torch.Tensor, truth: torch.Tensor, years: np.ndarray) -> dict:
+    """Reduce a period to one map per year of what the cell-by-cell scores need.
+
+    RMSE, the bias of the mean, of the wet-day intensity and of the yearly
+    maximum are each computed at every cell and then averaged over the cells.
+    To recompute them for a resampled set of years, it is enough to keep a few
+    sums for every year and cell. The whole predictions are not needed.
+
+    Parameters
+    ----------
+    pred : torch.Tensor, shape (T, H, W)
+        Predicted rainfall of the scored days, in mm/day.
+    truth : torch.Tensor, shape (T, H, W)
+        The rainfall that fell on those days.
+    years : numpy.ndarray of int, shape (T,)
+        The year of each day.
+
+    Returns
+    -------
+    dict
+        ``"years"``: the Y distinct years in order, shape (Y,). ``"n_days"``:
+        the number of scored days in each, shape (Y,). Then eight tensors of
+        shape (Y, H, W), in 64-bit, on the processor:
+
+        - ``sq_error_sum`` and ``error_sum``: the year's sum of the squared
+          error and of the error at each cell;
+        - ``pred_wet_sum`` and ``pred_wet_days``: the year's total predicted
+          rain on days with at least 1 mm, and the number of such days;
+        - ``truth_wet_sum`` and ``truth_wet_days``: the same for the truth;
+        - ``pred_max`` and ``truth_max``: the year's wettest day at each cell.
+    """
+    # The distinct years, in order.
+    unique = np.unique(years)
+
+    # One list per quantity, to which each year adds its map.
+    names = [
+        "sq_error_sum",
+        "error_sum",
+        "pred_wet_sum",
+        "pred_wet_days",
+        "truth_wet_sum",
+        "truth_wet_days",
+        "pred_max",
+        "truth_max",
+    ]
+    parts: dict[str, list[torch.Tensor]] = {name: [] for name in names}
+    n_days = []
+
+    for year in unique:
+        # This year's days, picked out of the predictions and the truth. The
+        # values are turned to 64-bit so that the sums lose nothing to rounding.
+        in_year = torch.from_numpy(years == year).to(pred.device)
+        p, t = pred[in_year].double(), truth[in_year].double()
+        n_days.append(int(in_year.sum()))
+
+        # The error on each day at each cell, summed over the year's days.
+        error = p - t
+        parts["sq_error_sum"].append(error.square().sum(dim=0))
+        parts["error_sum"].append(error.sum(dim=0))
+
+        # Wet days as the benchmark's SDII counts them: at least 1 mm.
+        for name, rain in (("pred", p), ("truth", t)):
+            wet = rain >= 1.0
+            # The rain of the wet days only (dry days count as 0 in the sum).
+            parts[f"{name}_wet_sum"].append((rain * wet).sum(dim=0))
+            parts[f"{name}_wet_days"].append(wet.sum(dim=0).double())
+            # The year's wettest day at each cell.
+            parts[f"{name}_max"].append(rain.max(dim=0).values)
+
+    # Stack each quantity's yearly maps into (Y, H, W) and move them to the processor.
+    out: dict = {name: torch.stack(maps).cpu() for name, maps in parts.items()}
+    out["years"] = torch.from_numpy(unique)
+    out["n_days"] = torch.tensor(n_days, dtype=torch.float64)
+    return out
+
+
+def cell_scores_from_years(per_year: dict, weights: torch.Tensor, land: torch.Tensor) -> dict:
+    """Recompute the cell-by-cell scores for periods made of whole years.
+
+    Parameters
+    ----------
+    per_year : dict
+        The yearly maps from `score_point` (its ``"per_year"`` entry).
+    weights : torch.Tensor, shape (R, Y)
+        For each of R made-up periods, how many times each of the Y years is in
+        it. A row of ones is the real period. A bootstrap replicate has whole
+        numbers that add up to Y, with some years counted twice and some left out.
+    land : torch.Tensor of bool, shape (H, W)
+        True for land cells.
+
+    Returns
+    -------
+    dict
+        ``"domain"`` and ``"land"``, each a dict with one tensor of shape (R,)
+        for each of ``rmse``, ``bias_mean``, ``abs_bias_mean``, ``bias_sdii``,
+        ``abs_bias_sdii``, ``bias_rx1day`` and ``abs_bias_rx1day``, defined as
+        in `score_point`.
+
+    Notes
+    -----
+    A period made of years counted w_1, ..., w_Y times has, at each cell::
+
+        mean squared error = sum_y w_y * sq_error_sum_y / sum_y w_y * n_days_y
+
+    and likewise for the other scores: every one is a ratio of sums over the
+    years, so the yearly sums are all that is needed. With every weight equal
+    to 1 the results are those of the benchmark's functions on the whole
+    period, which a test checks.
+    """
+    # 64-bit weights, and the number of years in each made-up period.
+    w = weights.double()
+    n_years = w.sum(dim=1, keepdim=True)
+
+    def combine(name: str) -> torch.Tensor:
+        """Add up one yearly quantity over each made-up period's years.
+
+        Parameters
+        ----------
+        name : str
+            The quantity's name in ``per_year``.
+
+        Returns
+        -------
+        torch.Tensor, shape (R, H * W)
+            For each period, the weighted sum of the yearly maps, with the grid
+            flattened to one axis.
+        """
+        # Flatten each year's map to a row, (Y, H * W), then one matrix product
+        # gives every period's weighted sum at every cell.
+        maps = per_year[name]
+        return w @ maps.reshape(maps.shape[0], -1)
+
+    # The number of days in each period, (R, 1).
+    n_days = (w @ per_year["n_days"])[:, None]
+
+    # Root mean square error at each cell: (R, H * W).
+    rmse = (combine("sq_error_sum") / n_days).sqrt()
+
+    # Bias of the mean rainfall at each cell: the mean error.
+    bias_mean = combine("error_sum") / n_days
+
+    # Bias of the wet-day intensity: the mean rain of wet days, prediction minus
+    # truth. Dividing by zero wet days gives NaN, as in the benchmark's function.
+    sdii_pred = combine("pred_wet_sum") / combine("pred_wet_days")
+    sdii_truth = combine("truth_wet_sum") / combine("truth_wet_days")
+    bias_sdii = sdii_pred - sdii_truth
+
+    # Bias of the yearly maximum: the mean over the period's years of each
+    # year's wettest day, prediction minus truth.
+    bias_rx1day = (combine("pred_max") - combine("truth_max")) / n_years
+
+    # The land cells, flattened like the maps.
+    land_flat = land.reshape(-1).cpu()
+
+    out: dict = {}
+    for area, cells in (("domain", slice(None)), ("land", land_flat)):
+        out[area] = {
+            # `nanmean` averages over the cells, skipping any that hold NaN.
+            "rmse": rmse[:, cells].nanmean(dim=1),
+            "bias_mean": bias_mean[:, cells].nanmean(dim=1),
+            "abs_bias_mean": bias_mean[:, cells].abs().nanmean(dim=1),
+            "bias_sdii": bias_sdii[:, cells].nanmean(dim=1),
+            "abs_bias_sdii": bias_sdii[:, cells].abs().nanmean(dim=1),
+            "bias_rx1day": bias_rx1day[:, cells].nanmean(dim=1),
+            "abs_bias_rx1day": bias_rx1day[:, cells].abs().nanmean(dim=1),
+        }
+    return out
+
+
+def bootstrap_cell_scores(
+    per_year: dict,
+    land: torch.Tensor,
+    n_boot: int,
+    seed: int,
+    chunk: int = 500,
+) -> dict:
+    """Bootstrap the cell-by-cell scores by resampling whole years.
+
+    Parameters
+    ----------
+    per_year : dict
+        The yearly maps from `score_point` (its ``"per_year"`` entry).
+    land : torch.Tensor of bool, shape (H, W)
+        True for land cells.
+    n_boot : int
+        Number of replicates.
+    seed : int
+        Seed for the random choice of years. The same seed gives the same
+        replicates as `nzrain.scores.bootstrap_years` on the same period.
+    chunk : int, default 500
+        Replicates to compute at a time. It only limits memory use.
+
+    Returns
+    -------
+    dict
+        As `cell_scores_from_years`, with tensors of shape (n_boot,): each
+        score's value in every replicate.
+    """
+    # The years of every replicate, as positions in the list of years: (n_boot, Y).
+    n_years = len(per_year["years"])
+    picks = torch.from_numpy(year_picks(n_years, n_boot, seed))
+
+    # Turn each replicate's list of years into counts: how many times each year
+    # was picked. `one_hot` writes each pick as a row of zeros with a single 1,
+    # and summing those rows counts the picks.
+    weights = torch.nn.functional.one_hot(picks, n_years).sum(dim=1)
+
+    # Compute the replicates a chunk at a time and collect the results.
+    collected: dict = {}
+    for start in range(0, n_boot, chunk):
+        part = cell_scores_from_years(per_year, weights[start : start + chunk], land)
+        for area, scores in part.items():
+            for name, values in scores.items():
+                collected.setdefault(area, {}).setdefault(name, []).append(values)
+
+    # Join each score's chunks into one tensor of shape (n_boot,).
+    return {
+        area: {name: torch.cat(chunks) for name, chunks in scores.items()}
+        for area, scores in collected.items()
+    }
 
 
 def climatology_crps(clim: Climatology, period: Period, chunk: int = 20) -> torch.Tensor:
