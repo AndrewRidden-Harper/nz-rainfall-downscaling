@@ -10,7 +10,7 @@ import torch
 class Climatology:
     """For each calendar month, every training day's rainfall field in that month."""
 
-    members: dict[int, torch.Tensor]  # month -> [N_m, H, W]
+    members: dict[int, torch.Tensor]  # month -> [days in that month's training years, H, W]
 
     def mean(self, months: np.ndarray) -> torch.Tensor:
         """Single-value forecast [T, H, W]: the training mean for each day's month."""
@@ -18,16 +18,17 @@ class Climatology:
         return torch.stack([means[int(m)] for m in months])
 
     def ensemble(self, months: np.ndarray) -> torch.Tensor:
-        """Ensemble [N, T, H, W] of training-day fields from each day's month.
+        """Ensemble [M, T, H, W] of training-day fields from each day's month.
 
-        Months have different numbers of training days, so every month uses the
-        smallest count, N (February's), taking members evenly spaced through the
-        training years so that none is favoured.
+        M is the number of members, T the number of days, and H, W the grid's rows
+        (latitude) and columns (longitude). Months have different numbers of training
+        days, so every month uses the smallest count, M (February's), taking members
+        evenly spaced through the training years so that none is favoured.
         """
-        n = min(len(v) for v in self.members.values())
+        m_members = min(len(v) for v in self.members.values())
         picks = {}
         for m, v in self.members.items():
-            idx = torch.linspace(0, len(v) - 1, n, device=v.device).round().long()
+            idx = torch.linspace(0, len(v) - 1, m_members, device=v.device).round().long()
             picks[m] = v[idx]
         return torch.stack([picks[int(m)] for m in months], dim=1)
 
