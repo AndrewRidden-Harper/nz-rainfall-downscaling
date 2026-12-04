@@ -11,26 +11,37 @@ again:
 - ``run`` trains one network at every combination of the learning rates,
   patience values and seeds given, and adds each finished run to a results
   file (JSON). Runs already in the file are skipped, so an interrupted
-  comparison can be picked up where it stopped.
+  comparison can be picked up where it stopped, and seeds or settings can be
+  added later. Several copies of the step may share one results file, each
+  given different runs to do, to train several networks on the card at once.
 - ``report`` reads results files and writes the tables to a Markdown document.
 
 Only the fitting years (1961 to 1978) and the early-stopping years (1979 to
 1980) are read. Choosing settings is what the early-stopping years are for;
 the test years play no part.
 
-Usage:
+Usage, for the tables in ``docs/unet_sweep.md``:
     uv run python scripts/settings_sweep.py run --model unet \
-        --lrs 3e-4 1e-3 3e-3 --patience 5 15 --save runs/sweeps/unet.json
+        --lrs 3e-4 1e-3 3e-3 --patience 5 15 30 --seeds 0 1 2 3 4 \
+        --save runs/sweeps/unet.json
     uv run python scripts/settings_sweep.py run --model deepesd \
-        --lrs 3e-4 --patience 15 --save runs/sweeps/deepesd_patience15.json
+        --lrs 3e-4 --patience 15 30 --seeds 0 1 2 3 4 5 6 7 8 9 \
+        --save runs/sweeps/deepesd.json
     uv run python scripts/settings_sweep.py report \
-        --results runs/sweeps/unet.json runs/sweeps/deepesd_patience15.json \
-        --final-runs runs/deepesd-mse-seed0 runs/deepesd-mse-seed1 runs/deepesd-mse-seed2
+        --results runs/sweeps/unet.json runs/sweeps/deepesd.json \
+        --final-runs runs/deepesd-mse-seed*
+
+To train several runs at once, start the ``run`` step more than once with the
+same ``--save`` file and a different part of the list each time (for example
+one learning rate each), adding ``--shared`` so that the record says the runs'
+times are those of a shared card.
 """
 
 import argparse
 import csv
+import fcntl
 import json
+import statistics
 import time
 from pathlib import Path
 
@@ -47,6 +58,10 @@ from nzrain.train import DEFAULT_LR, TrainConfig, train
 # day to day (the standard deviation over days, averaged over cells, in mm).
 # Such a network gives the same map whatever the weather.
 DEAD_SPREAD = 0.01
+
+# The shorter patience values at which runs with a longer patience are replayed
+# from their records (see `replay_patience`).
+REPLAY_AT = (5, 15)
 
 # Plain names for the networks, for headings.
 MODEL_NAMES = {"deepesd": "DeepESD", "unet": "U-Net"}
@@ -244,6 +259,68 @@ def reference_losses(fit: Period, val: Period) -> dict:
     return {"monthly_mean": monthly, "all_days_mean": all_days}
 
 
+def saved_runs(path: Path) -> list[dict]:
+    """Read the runs that a results file already holds.
+
+    Parameters
+    ----------
+    path : pathlib.Path
+        The results file. It need not exist yet.
+
+    Returns
+    -------
+    list of dict
+        The runs in the file, or an empty list if there is no file.
+    """
+    if not path.exists() or path.stat().st_size == 0:
+        return []
+    return json.loads(path.read_text())["runs"]
+
+
+def add_run(path: Path, run: dict, facts: dict) -> None:
+    """Add one finished run to a results file.
+
+    Parameters
+    ----------
+    path : pathlib.Path
+        The results file. It is created if it does not exist.
+    run : dict
+        A result of `train_once`.
+    facts : dict
+        Facts about the session to store beside the runs: the network's name,
+        the reference losses, the device and the PyTorch version.
+
+    Notes
+    -----
+    Several copies of this script may be adding runs to the same file. To stop
+    two of them writing at once and losing a run, the file is locked while it
+    is read, added to and written back. A second copy that arrives meanwhile
+    waits at the lock until the first has finished.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    # Open for reading and writing without emptying the file ("a+" creates it
+    # if it is missing).
+    with path.open("a+") as f:
+        # Take the lock, waiting if another copy holds it. It is released when
+        # the file is closed at the end of this block.
+        fcntl.flock(f, fcntl.LOCK_EX)
+
+        # Read what the file holds now, from its start.
+        f.seek(0)
+        text = f.read()
+        results = json.loads(text) if text else {"runs": []}
+
+        # Add the session's facts and the new run.
+        results.update(facts)
+        results["runs"].append(run)
+
+        # Empty the file and write everything back.
+        f.seek(0)
+        f.truncate()
+        f.write(json.dumps(results, indent=1))
+
+
 def run_sweep(args: argparse.Namespace) -> None:
     """Train every combination asked for and save each run as it finishes.
 
@@ -251,7 +328,7 @@ def run_sweep(args: argparse.Namespace) -> None:
     ----------
     args : argparse.Namespace
         The ``run`` step's options: ``model``, ``lrs``, ``patience``, ``seeds``,
-        ``max_epochs``, ``device``, ``data_dir`` and ``save``.
+        ``max_epochs``, ``device``, ``shared``, ``data_dir`` and ``save``.
     """
     # Note the code's version now, before the long run, for the record.
     commit = git_commit()
@@ -260,28 +337,24 @@ def run_sweep(args: argparse.Namespace) -> None:
     fit, val, _ = load_training_split(args.data_dir)
     terrain, terrain64, _ = load_static(args.data_dir)
 
-    # Start from the results file if there is one, so that finished runs are kept.
-    if args.save.exists():
-        results = json.loads(args.save.read_text())
-    else:
-        results = {"model": args.model, "runs": []}
-
-    # Facts about this session that are the same for all of its runs.
-    results["references"] = reference_losses(fit, val)
-    results["torch_version"] = torch.__version__
-    results["device_name"] = (
-        torch.cuda.get_device_name(0) if torch.device(args.device).type == "cuda" else "processor"
-    )
-
-    # The settings of the runs already in the file.
-    done = {(r["lr"], r["patience"], r["seed"]) for r in results["runs"]}
+    # Facts about this session, stored in the results file beside the runs.
+    on_card = torch.device(args.device).type == "cuda"
+    facts = {
+        "model": args.model,
+        "references": reference_losses(fit, val),
+        "torch_version": torch.__version__,
+        "device_name": torch.cuda.get_device_name(0) if on_card else "processor",
+    }
 
     for lr in args.lrs:
         for patience in args.patience:
             for seed in args.seeds:
-                # Skip a run that an earlier session already finished.
+                # Skip a run that is already in the file. The file is read
+                # afresh each time, because another copy of this script may
+                # have added runs to it.
+                done = {(r["lr"], r["patience"], r["seed"]) for r in saved_runs(args.save)}
                 if (lr, patience, seed) in done:
-                    print(f"SKIP lr {lr} patience {patience} seed {seed}: already in {args.save}")
+                    print(f"SKIP {lr} / {patience} / seed {seed}: already saved", flush=True)
                     continue
 
                 run = train_once(
@@ -296,16 +369,18 @@ def run_sweep(args: argparse.Namespace) -> None:
                     terrain64,
                     args.device,
                 )
+
+                # The code's version, and whether other runs were using the
+                # card at the same time (which lengthens this run's times).
                 run["commit"] = commit
-                results["runs"].append(run)
+                run["shared_card"] = args.shared
+
+                # Save straight away, so that an interruption loses one run at most.
+                add_run(args.save, run, facts)
 
                 # A one-line summary, without the long per-epoch lists.
                 summary = {k: v for k, v in run.items() if not isinstance(v, list)}
-                print(f"RUN {summary}")
-
-                # Save after every run, so that an interruption loses one run at most.
-                args.save.parent.mkdir(parents=True, exist_ok=True)
-                args.save.write_text(json.dumps(results, indent=1))
+                print(f"RUN {summary}", flush=True)
 
     print(f"saved to {args.save}")
 
@@ -357,6 +432,33 @@ def span(values: list[float], digits: int = 0) -> str:
     return low if low == high else f"{low} to {high}"
 
 
+def mean_and_sd(values: list[float]) -> tuple[float, float | None]:
+    """Give the mean of some numbers and their spread.
+
+    Parameters
+    ----------
+    values : list of float
+        The numbers, for example the lowest loss of each seed's run.
+
+    Returns
+    -------
+    mean : float
+        Their mean.
+    sd : float or None
+        Their standard deviation (the sample form, dividing by N - 1), or None
+        if there is only one number.
+
+    Examples
+    --------
+    >>> mean_and_sd([1.0, 2.0, 3.0])
+    (2.0, 1.0)
+    >>> mean_and_sd([4.0])
+    (4.0, None)
+    """
+    sd = statistics.stdev(values) if len(values) > 1 else None
+    return statistics.fmean(values), sd
+
+
 def settings_tables(results: dict) -> list[str]:
     """Write one network's comparison as Markdown tables.
 
@@ -369,45 +471,53 @@ def settings_tables(results: dict) -> list[str]:
     Returns
     -------
     list of str
-        The lines of three sections: the lowest loss by setting, every run on
-        its own row, and (if any run had a patience above 5) the same runs cut
-        off where a patience of 5 would have stopped them.
+        The lines of two sections: the lowest loss by setting (mean and spread
+        over the seeds), and every run on its own row.
     """
     runs = results["runs"]
     name = MODEL_NAMES[results["model"]]
 
-    # The settings and seeds that were run, in order.
+    # The settings that were run, in order.
     settings = sorted({(r["lr"], r["patience"]) for r in runs})
-    seeds = sorted({r["seed"] for r in runs})
 
     lines = [
         f"## {name}: lowest early-stopping loss by setting",
         "",
-        "| Learning rate | Patience | "
-        + " | ".join(f"Seed {s}" for s in seeds)
-        + " | Mean | Epochs run | Minutes per run | Dead runs |",
-        "|---|---|" + "---|" * (len(seeds) + 4),
+        "Each row is one setting. The mean, the standard deviation (SD) and the range are",
+        "over that setting's runs, one per seed. A dead run is one whose predictions are",
+        "the same map every day. A run reached the limit if the epoch limit, and not early",
+        "stopping, ended it.",
+        "",
+        "| Learning rate | Patience | Runs | Mean | SD between seeds | Lowest | Highest "
+        "| Epochs run | Minutes per run | Dead runs | Reached the limit |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
 
     for lr, patience in settings:
-        # This setting's runs, in seed order.
-        group = sorted(
-            (r for r in runs if (r["lr"], r["patience"]) == (lr, patience)),
-            key=lambda r: r["seed"],
-        )
+        # This setting's runs, and the lowest loss of each.
+        group = [r for r in runs if (r["lr"], r["patience"]) == (lr, patience)]
+        losses = [r["best_val"] for r in group]
+        mean, sd = mean_and_sd(losses)
 
-        # How many of them give the same map every day.
+        # How many give the same map every day, and how many ran out of epochs.
         dead = sum(r["spread_between_days"] < DEAD_SPREAD for r in group)
-
-        # The mean over the seeds means something only if no run died.
-        mean = "–" if dead else f"{sum(r['best_val'] for r in group) / len(group):.2f}"
+        at_limit = sum(r["epochs"] >= r["max_epochs"] for r in group)
 
         lines.append(
-            f"| {format_lr(lr)} | {patience} | "
-            + " | ".join(f"{r['best_val']:.2f}" for r in group)
-            + f" | {mean} | {span([r['epochs'] for r in group])} "
-            + f"| {span([r['seconds'] / 60 for r in group], digits=1)} | {dead} of {len(group)} |"
+            f"| {format_lr(lr)} | {patience} | {len(group)} | {mean:.2f} "
+            f"| {'–' if sd is None else f'{sd:.2f}'} | {min(losses):.2f} | {max(losses):.2f} "
+            f"| {span([r['epochs'] for r in group])} "
+            f"| {span([r['seconds'] / 60 for r in group], digits=1)} | {dead} | {at_limit} |"
         )
+
+    # Times mean less for runs that shared the card.
+    shared = sum(bool(r.get("shared_card")) for r in runs)
+    if shared:
+        lines += [
+            "",
+            f"{shared} of the {len(runs)} runs shared the card with other runs training at the",
+            "same time, which lengthens their times. The number of epochs is not affected.",
+        ]
 
     lines += [
         "",
@@ -418,103 +528,198 @@ def settings_tables(results: dict) -> list[str]:
         "of 0 would mean the same map every day.",
         "",
         "| Learning rate | Patience | Seed | Lowest loss | Best epoch | Epochs run | Seconds "
-        "| Seconds per epoch | Spread (mm) |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "| Spread (mm) |",
+        "|---|---|---|---|---|---|---|---|",
     ]
 
     for r in sorted(runs, key=lambda r: (r["lr"], r["patience"], r["seed"])):
         lines.append(
             f"| {format_lr(r['lr'])} | {r['patience']} | {r['seed']} | {r['best_val']:.2f} "
             f"| {r['best_epoch']} | {r['epochs']} | {r['seconds']:.0f} "
-            f"| {r['seconds'] / r['epochs']:.2f} | {r['spread_between_days']:.2f} |"
+            f"| {r['spread_between_days']:.2f} |"
         )
-
-    # The runs with a longer patience also show what a patience of 5 would have
-    # done with exactly the same training.
-    long_runs = [r for r in runs if r["patience"] > 5]
-    if long_runs:
-        lines += [
-            "",
-            f"## {name}: the longer runs, cut off at a patience of 5",
-            "",
-            "Early stopping looks only at the list of losses, one per epoch. So each run with",
-            "a longer patience also shows what a patience of 5 would have done with exactly",
-            "the same training: its list of losses is read from the start and cut off where",
-            "5 epochs in a row had passed without a new lowest loss. The last column is how",
-            "much lower the loss got by waiting longer.",
-            "",
-            "| Learning rate | Seed | Patience | Lowest loss | Epochs run "
-            "| Cut off at 5: lowest loss | Cut off at 5: epochs | Gained by waiting |",
-            "|---|---|---|---|---|---|---|---|",
-        ]
-        for r in sorted(long_runs, key=lambda r: (r["lr"], r["patience"], r["seed"])):
-            cut = replay_patience(r["val_losses"], patience=5)
-            lines.append(
-                f"| {format_lr(r['lr'])} | {r['seed']} | {r['patience']} | {r['best_val']:.2f} "
-                f"| {r['epochs']} | {cut['best_val']:.2f} | {cut['epochs']} "
-                f"| {cut['best_val'] - r['best_val']:.2f} |"
-            )
 
     return lines
 
 
-def final_runs_table(results: dict, final_runs: list[Path]) -> list[str]:
+def replay_table(results: dict) -> list[str]:
+    """Show what a shorter patience would have done with the longer runs' training.
+
+    Parameters
+    ----------
+    results : dict
+        A results file's content for one network.
+
+    Returns
+    -------
+    list of str
+        The lines of one section: for each setting with a patience above the
+        shortest replayed, the mean over its runs of the lowest loss and of
+        the epochs run, as recorded and when cut off at each shorter patience
+        in `REPLAY_AT`. Empty if no run has a long enough patience.
+    """
+    runs = [r for r in results["runs"] if r["patience"] > min(REPLAY_AT)]
+    if not runs:
+        return []
+
+    name = MODEL_NAMES[results["model"]]
+    lines = [
+        f"## {name}: the longer runs, cut off at a shorter patience",
+        "",
+        "Early stopping looks only at the list of losses, one per epoch. So a run with a",
+        "long patience also shows what a shorter patience would have done with exactly the",
+        "same training: its list of losses is read from the start and cut off where that",
+        "many epochs in a row had passed without a new lowest loss. Each cell gives the",
+        "mean over the setting's runs of the lowest loss, and in brackets of the epochs run.",
+        "",
+        "Cutting a run off earlier can never give a lower loss on these years than letting",
+        "it go on, because the lowest value is then taken from fewer epochs. Part of each",
+        "difference is therefore the effect of picking the lowest of more values measured",
+        "on the same two years, and not all of it would carry over to other years.",
+        "",
+        "| Learning rate | Patience as run | Runs | "
+        + " | ".join(f"Cut off at {q}" for q in REPLAY_AT)
+        + " | As run |",
+        "|---|---|---|" + "---|" * (len(REPLAY_AT) + 1),
+    ]
+
+    for lr, patience in sorted({(r["lr"], r["patience"]) for r in runs}):
+        group = [r for r in runs if (r["lr"], r["patience"]) == (lr, patience)]
+
+        cells = []
+        for q in REPLAY_AT:
+            if q < patience:
+                # Each run of the group, cut off at patience q.
+                cuts = [replay_patience(r["val_losses"], q) for r in group]
+                loss = statistics.fmean(c["best_val"] for c in cuts)
+                epochs = statistics.fmean(c["epochs"] for c in cuts)
+                cells.append(f"{loss:.2f} ({epochs:.0f})")
+            else:
+                # Not shorter than the patience the runs had.
+                cells.append("–")
+
+        # The runs as they were recorded.
+        loss = statistics.fmean(r["best_val"] for r in group)
+        epochs = statistics.fmean(r["epochs"] for r in group)
+        lines.append(
+            f"| {format_lr(lr)} | {patience} | {len(group)} | "
+            + " | ".join(cells)
+            + f" | {loss:.2f} ({epochs:.0f}) |"
+        )
+
+    return lines
+
+
+def read_final_run(folder: Path) -> dict:
+    """Read a final run's settings and its losses from its saved record.
+
+    Parameters
+    ----------
+    folder : pathlib.Path
+        A run's folder, holding ``config.json`` and ``history.csv``.
+
+    Returns
+    -------
+    dict
+        The run's settings (``model``, ``lr``, ``seed``, ``patience`` and the
+        rest of ``config.json``), with ``val_losses`` added: the loss on the
+        early-stopping years after each epoch.
+    """
+    config = json.loads((folder / "config.json").read_text())
+    with (folder / "history.csv").open() as f:
+        config["val_losses"] = [float(row["val_loss"]) for row in csv.DictReader(f)]
+    return config
+
+
+def final_runs_table(results: dict, final_runs: list[dict]) -> list[str]:
     """Set a network's new runs beside its final runs of the same seeds.
 
     Parameters
     ----------
     results : dict
         A results file's content for the network.
-    final_runs : list of pathlib.Path
-        Folders of final runs of the same network, each with ``config.json``
-        and ``history.csv``.
+    final_runs : list of dict
+        Final runs of the same network, each a result of `read_final_run`.
 
     Returns
     -------
     list of str
-        The lines of one section: a row for each final run whose learning rate
-        and seed also appear among the new runs.
+        The lines of one section: a row per final run, giving its lowest loss
+        and epochs beside those of the new runs from the same learning rate
+        and seed, one column per patience; then a row of means.
     """
     name = MODEL_NAMES[results["model"]]
+
+    # The patience values among the new runs, each of which gets a column.
+    patiences = sorted({r["patience"] for r in results["runs"]})
+
     lines = [
         f"## {name}: the final runs beside runs with a longer patience",
         "",
         "The final runs are those whose scores are in `docs/results.md`. They are listed",
         "here from their saved records and were not trained again. The runs with a longer",
         "patience were made for this comparison only and were not scored on the test years.",
+        "Each cell gives a run's lowest early-stopping loss, and in brackets the epochs run.",
         "",
-        "| Learning rate | Seed | Final run: patience | Final run: lowest loss "
-        "| Final run: epochs | New run: patience | New run: lowest loss | New run: epochs |",
-        "|---|---|---|---|---|---|---|---|",
+        "| Learning rate | Seed | Final run | Its patience | "
+        + " | ".join(f"New run, patience {p}" for p in patiences)
+        + " |",
+        "|---|---|---|---|" + "---|" * len(patiences),
     ]
 
-    for folder in sorted(final_runs):
-        # The final run's settings and its loss after each epoch.
-        config = json.loads((folder / "config.json").read_text())
-        with (folder / "history.csv").open() as f:
-            losses = [float(row["val_loss"]) for row in csv.DictReader(f)]
+    # The losses of each column, collected for the row of means.
+    final_losses = []
+    new_losses: dict[int, list[float]] = {p: [] for p in patiences}
 
-        # The new runs from the same learning rate and seed.
-        for r in sorted(results["runs"], key=lambda r: r["patience"]):
-            if (r["lr"], r["seed"]) == (config["lr"], config["seed"]):
-                lines.append(
-                    f"| {format_lr(config['lr'])} | {config['seed']} | {config['patience']} "
-                    f"| {min(losses):.2f} | {len(losses)} | {r['patience']} "
-                    f"| {r['best_val']:.2f} | {r['epochs']} |"
-                )
+    for final in sorted(final_runs, key=lambda run: run["seed"]):
+        losses = final["val_losses"]
+        final_losses.append(min(losses))
+
+        cells = []
+        for p in patiences:
+            # The new run from the same learning rate and seed with this patience.
+            match = [
+                r
+                for r in results["runs"]
+                if (r["lr"], r["seed"], r["patience"]) == (final["lr"], final["seed"], p)
+            ]
+            if match:
+                cells.append(f"{match[0]['best_val']:.2f} ({match[0]['epochs']})")
+                new_losses[p].append(match[0]["best_val"])
+            else:
+                cells.append("–")
+
+        lines.append(
+            f"| {format_lr(final['lr'])} | {final['seed']} | {min(losses):.2f} ({len(losses)}) "
+            f"| {final['patience']} | " + " | ".join(cells) + " |"
+        )
+
+    def summary(values: list[float]) -> str:
+        """Write a column's mean and standard deviation over the seeds."""
+        if not values:
+            return "–"
+        mean, sd = mean_and_sd(values)
+        return f"{mean:.2f}" if sd is None else f"{mean:.2f} (SD {sd:.2f})"
+
+    lines.append(
+        f"| Mean over the seeds | | {summary(final_losses)} | | "
+        + " | ".join(summary(new_losses[p]) for p in patiences)
+        + " |"
+    )
 
     return lines
 
 
-def sweep_report(all_results: list[dict], final_runs: list[Path]) -> str:
+def sweep_report(all_results: list[dict], final_runs: list[dict]) -> str:
     """Write the whole document from one or more results files.
 
     Parameters
     ----------
     all_results : list of dict
         The contents of the results files, one per network.
-    final_runs : list of pathlib.Path
-        Folders of final runs to set beside the new runs of the same network.
+    final_runs : list of dict
+        Final runs to set beside the new runs of the same network, each a
+        result of `read_final_run`.
 
     Returns
     -------
@@ -541,8 +746,9 @@ def sweep_report(all_results: list[dict], final_runs: list[Path]) -> str:
         f"- one map, the mean of all fitting days: {first['references']['all_days_mean']:.2f}",
         "",
         "The same seed does not give exactly the same run twice on the graphics card (see",
-        "`docs/lr_sweep.md`), so two runs that share a seed and differ only in patience are",
-        "not the same training up to the point where the shorter one stops.",
+        "`docs/lr_sweep.md`). Two runs that share a seed and differ only in patience start",
+        "from the same weights and see the days in the same order, but are not the same",
+        "training up to the point where the shorter one stops.",
         "",
     ]
 
@@ -550,14 +756,16 @@ def sweep_report(all_results: list[dict], final_runs: list[Path]) -> str:
         lines += settings_tables(results)
         lines.append("")
 
+        # The longer runs cut off at a shorter patience, if there are any.
+        replay = replay_table(results)
+        if replay:
+            lines += replay
+            lines.append("")
+
         # This network's final runs, if any were given.
-        folders = [
-            folder
-            for folder in final_runs
-            if json.loads((folder / "config.json").read_text())["model"] == results["model"]
-        ]
-        if folders:
-            lines += final_runs_table(results, folders)
+        finals = [run for run in final_runs if run["model"] == results["model"]]
+        if finals:
+            lines += final_runs_table(results, finals)
             lines.append("")
 
     # The machine and the code's version.
@@ -571,7 +779,7 @@ def sweep_report(all_results: list[dict], final_runs: list[Path]) -> str:
         "## The machine",
         "",
         f"- Device: {first['device_name']}; PyTorch {first['torch_version']}",
-        "- Peak card memory during a run: " + ", ".join(memory),
+        "- Peak card memory of one run: " + ", ".join(memory),
         "- Code at commit " + ", ".join(f"`{c}`" for c in commits),
         "",
     ]
@@ -587,7 +795,8 @@ def write_report(args: argparse.Namespace) -> None:
         The ``report`` step's options: ``results``, ``final_runs`` and ``out``.
     """
     all_results = [json.loads(path.read_text()) for path in args.results]
-    report = sweep_report(all_results, args.final_runs)
+    final_runs = [read_final_run(folder) for folder in args.final_runs]
+    report = sweep_report(all_results, final_runs)
     print(report)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(report)
@@ -607,6 +816,11 @@ def main() -> None:
     run.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     run.add_argument("--max-epochs", type=int, default=600)
     run.add_argument("--device", default="cuda")
+    run.add_argument(
+        "--shared",
+        action="store_true",
+        help="record that other runs are training on the card at the same time",
+    )
     run.add_argument(
         "--data-dir", type=Path, default=Path.home() / "data/cordex-ml-bench/NZ_domain"
     )
