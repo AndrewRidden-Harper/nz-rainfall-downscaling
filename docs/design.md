@@ -2,6 +2,8 @@
 
 Status: agreed 4 December 2026. Changes to this design are recorded here, with the reason.
 
+- 4 December 2026, after the first look at the data: the U-Net's first decoder step resamples onto the target area, because the input grid covers a larger area than the target; data facts settled (units, calendar, no missing values).
+
 ## Question and purpose
 
 Can a small convolutional network, given coarse climate-model fields over New Zealand, predict daily rainfall on a grid of about 10 km? Can it give a useful probability distribution for that rainfall, not just a single value? How much faster is training on a graphics card than on a processor?
@@ -24,8 +26,8 @@ This is a learning project, built to get hands-on experience with deep learning 
 - Experiment `ESD_pseudo_reality` (the "perfect" framework: the regional model's own fields, coarsened), driven by ACCESS-CM2.
 - **Inputs:** 15 fields on a 16 × 16 grid at 2°: u, v, temperature, specific humidity and geopotential height at 850, 700 and 500 hPa.
 - **Target:** daily rainfall `pr` on a 128 × 128 grid at 0.11°. Stored as 32-bit floats in memory.
-- **Static field:** terrain height from `Static_fields.nc`, 128 × 128.
-- **To settle in the first look at the data** (each gets a test): file names and layout; the `units` of `pr`; the 365-day calendar (read with cftime) and that input and target dates match day for day; whether any input values are missing. If any are, they are set to 0 after scaling (the training mean), and a test checks that no missing value reaches a model. The benchmark paper says the 850 hPa fields are missing on a small fraction of days over high terrain and leaves those days out of its scores; we do the same and say so. The target is expected to have no gaps over the sea; if it has any, a land mask is applied in the loss and the scores.
+- **Static field:** terrain height (`orog`) from `Static_fields.nc`, 128 × 128, on the same grid as the target. 17% of cells are land.
+- **Settled in the first look** (details in `docs/data_notes.md`): `pr` has no `units` attribute and is treated as mm/day (its values only make sense that way); the calendar has no 29 February, so every year has 365 days; input and target times match day for day; no input values are missing in any period. Missing values are still set to 0 after scaling, as a safeguard with a test. The target has no gaps, so no mask is needed in the loss.
 
 ## Splits
 
@@ -49,7 +51,7 @@ The split is by whole years, not random days, because neighbouring days are corr
 
 1. **Climatology.** For each grid cell and calendar month, the 1961 to 1978 rainfall values. Its mean is the single-value forecast; the values themselves are an ensemble for CRPS.
 2. **DeepESD.** The benchmark's reference network (MIT licence, `WCRP-CORDEX/ml-benchmark` commit `950e749`, `training/training.py`): three 3 × 3 convolutions with 50, 25 and 1 filters and ReLU, then one dense layer to 128 × 128 outputs, about 4.2 million parameters. Rewritten in this repository with the licence notice kept. Trained with mean squared error and early stopping (below), instead of the script's fixed 10 passes.
-3. **U-Net, mean squared error.** Encoder on the 16 × 16 inputs: two convolution blocks per level, 16 → 8 → 4 by 2 × 2 max pooling, with skip connections back up to 16 × 16. Decoder then grows 16 → 32 → 64 → 128. Each × 2 step is bilinear interpolation followed by a 3 × 3 convolution block. Terrain joins as an extra channel at 64 × 64 (averaged copy) and 128 × 128. Channel widths are chosen to give about 0.2 to 0.6 million parameters. One output channel.
+3. **U-Net, mean squared error.** Encoder on the 16 × 16 inputs: two convolution blocks per level, 16 → 8 → 4 by 2 × 2 max pooling, with skip connections back up to 16 × 16. Decoder: the 16 × 16 features cover a larger area than the target (see Grid alignment), so the first decoder step resamples them bilinearly onto a 32 × 32 grid covering exactly the target area, whose cell centres are the centres of the target's 4 × 4 blocks. Then 32 → 64 → 128, each × 2 step being bilinear interpolation followed by a 3 × 3 convolution block. Terrain joins as an extra channel at 64 × 64 (averaged copy) and 128 × 128. Channel widths are chosen to give about 0.2 to 0.6 million parameters. One output channel.
 4. **U-Net, Bernoulli-gamma.** The same network with three output channels per cell:
    - p, the probability of a wet day (more than 1 mm), through a sigmoid;
    - α (shape) and β (scale) of a gamma distribution for the amount above 1 mm, each through a softplus plus a small floor so they stay positive.
@@ -99,9 +101,9 @@ Python with uv and a lock file; PyTorch, xarray, netCDF4, cftime, NumPy, SciPy, 
 - **Input scaling.** Chosen: per variable and per grid point. Rejected for now: one mean and standard deviation per variable, which keeps the fixed spatial pattern (and with it a hint of location for the convolutions). Planned as a later experiment.
 - **Upsampling.** Chosen: bilinear interpolation, then a convolution, at each × 2 decoder step. Rejected: transposed convolution and pixel shuffle (prone to checkerboard artefacts on exactly the fine detail being scored); interpolating the inputs to 128 × 128 first (every layer at full resolution, and interpolation invents detail that isn't there).
 
-## Open: grid alignment
+## Grid alignment
 
-The benchmark paper says the input domain is larger than the target domain. If the 16 × 16 input grid (2°) covers a larger area than the 128 × 128 target grid (0.11°), a plain 16 → 128 upsampling would not line up geographically. The fix would be to resample the encoder's 16 × 16 features onto the target's latitudes and longitudes (bilinear) before refining at 32, 64 and 128 with terrain. To be settled in the first look at the data; DeepESD is unaffected.
+The 16 × 16 input grid spans 30° (−55.5 to −25.5 latitude, 157.5 to 187.5 longitude); the target spans 13.6° (−47.6 to −33.9, 166.0 to 179.7), about seven input cells each way. A plain 16 → 128 enlargement would put input features from the wrong place under each target cell. So the U-Net's encoder sees the whole input grid, for context about approaching weather, and its first decoder step resamples onto the target area using the files' coordinates (`torch.nn.functional.grid_sample`, bilinear). DeepESD is unaffected: its dense layer connects every input cell to every output cell.
 
 ## Left to the builder
 
