@@ -1,0 +1,116 @@
+# Design: downscaling daily rainfall over New Zealand
+
+Status: agreed 4 December 2026. Changes to this design are recorded here, with the reason.
+
+## Question and purpose
+
+Can a small convolutional network, given coarse climate-model fields over New Zealand, predict daily rainfall on a grid of about 10 km? Can it give a useful probability distribution for that rainfall, not just a single value? How much faster is training on a graphics card than on a processor?
+
+This is a learning project, built to get hands-on experience with deep learning on real data. Every part should be small enough to read in full and explain.
+
+**Goals, in order** (each one is a complete state that can be written up):
+
+1. A tested data pipeline; a climatology baseline; the benchmark's reference network (DeepESD) trained on the graphics card and scored on 1981 to 2000; a processor-versus-card timing comparison.
+2. A small U-Net trained with mean squared error and scored the same way.
+3. The same U-Net predicting a Bernoulli-gamma distribution per grid cell, scored with CRPS against climatology.
+
+**Non-goals for now:** calibration checks, the 2080 to 2099 period, ensembles and generative models (later goals); temperature; the benchmark's "imperfect" framework; submitting results to the benchmark.
+
+**Anti-goals:** claiming more than the runs show; hiding where a baseline does as well as a model; code that cannot be read in full; leakage of test years into training.
+
+## Data
+
+- CORDEX-ML-Bench, New Zealand domain, Zenodo record 20985924 (28 June 2026), `NZ_domain.zip`, MD5 `3fc16151630eb40a17e10cd34790130a`. Licence CC BY 4.0. The data is not stored in the repository; `scripts/download_data.sh` fetches it and checks the checksum.
+- Experiment `ESD_pseudo_reality` (the "perfect" framework: the regional model's own fields, coarsened), driven by ACCESS-CM2.
+- **Inputs:** 15 fields on a 16 × 16 grid at 2°: u, v, temperature, specific humidity and geopotential height at 850, 700 and 500 hPa.
+- **Target:** daily rainfall `pr` on a 128 × 128 grid at 0.11°. Stored as 32-bit floats in memory.
+- **Static field:** terrain height from `Static_fields.nc`, 128 × 128.
+- **To settle in the first look at the data** (each gets a test): file names and layout; the `units` of `pr`; the 365-day calendar (read with cftime) and that input and target dates match day for day; whether any input values are missing. If any are, they are set to 0 after scaling (the training mean), and a test checks that no missing value reaches a model. The benchmark paper says the 850 hPa fields are missing on a small fraction of days over high terrain and leaves those days out of its scores; we do the same and say so. The target is expected to have no gaps over the sea; if it has any, a land mask is applied in the loss and the scores.
+
+## Splits
+
+| Period | Use |
+|---|---|
+| 1961 to 1978 | Fitting |
+| 1979 to 1980 | Early stopping and any choice of settings |
+| 1981 to 2000 | Test: scored once per final model |
+| 2080 to 2099 | Unseen warmer climate (later goal) |
+
+The split is by whole years, not random days, because neighbouring days are correlated and a random split would make scores look better than they are.
+
+## Preprocessing
+
+- **Inputs:** each of the 15 variables is standardised separately at each of the 16 × 16 grid points, using its mean and standard deviation over 1961 to 1978 only. This matches the benchmark's DeepESD script and Baño-Medina et al. (2020).
+- **Terrain:** standardised with its own mean and standard deviation over the 128 × 128 grid. A copy averaged to 64 × 64 is also kept.
+- **Rainfall:** unchanged (raw values) for the mean-squared-error models, as in the benchmark's DeepESD script. For the distribution model, see its loss below.
+- All of a period's tensors are loaded onto the graphics card once. Batches are drawn by indexing on the card, so no disk or host-to-card transfer happens inside the training loop.
+
+## Models
+
+1. **Climatology.** For each grid cell and calendar month, the 1961 to 1978 rainfall values. Its mean is the single-value forecast; the values themselves are an ensemble for CRPS.
+2. **DeepESD.** The benchmark's reference network (MIT licence, `WCRP-CORDEX/ml-benchmark` commit `950e749`, `training/training.py`): three 3 × 3 convolutions with 50, 25 and 1 filters and ReLU, then one dense layer to 128 × 128 outputs, about 4.2 million parameters. Rewritten in this repository with the licence notice kept. Trained with mean squared error and early stopping (below), instead of the script's fixed 10 passes.
+3. **U-Net, mean squared error.** Encoder on the 16 × 16 inputs: two convolution blocks per level, 16 → 8 → 4 by 2 × 2 max pooling, with skip connections back up to 16 × 16. Decoder then grows 16 → 32 → 64 → 128. Each × 2 step is bilinear interpolation followed by a 3 × 3 convolution block. Terrain joins as an extra channel at 64 × 64 (averaged copy) and 128 × 128. Channel widths are chosen to give about 0.2 to 0.6 million parameters. One output channel.
+4. **U-Net, Bernoulli-gamma.** The same network with three output channels per cell:
+   - p, the probability of a wet day (more than 1 mm), through a sigmoid;
+   - α (shape) and β (scale) of a gamma distribution for the amount above 1 mm, each through a softplus plus a small floor so they stay positive.
+
+## Losses
+
+- **Mean squared error** for DeepESD and the first U-Net.
+- **Bernoulli-gamma negative log-likelihood** (following Baño-Medina et al., 2020, after Cannon, 2008). With rain r, set y = max(r − 1 mm, 0) and wet = (y > 0). Per cell and day:
+  - dry: −log(1 − p)
+  - wet: −[log p + (α − 1) log y − α log β − log Γ(α) − y / β]
+
+  Averaged over cells and days. A small epsilon inside each log. Always computed in 32-bit.
+- **Single-value prediction** from the distribution: its mean, p × (1 mm + αβ). Random draws: wet with probability p, then 1 mm plus a gamma draw.
+- Predictions of rainfall are never negative. The mean-squared-error models are clipped at 0 when predicting, not when training.
+
+## Training
+
+- Adam; batches of 32 days; up to 50 passes; the model kept from the pass with the lowest 1979 to 1980 loss, stopping after 5 passes without improvement; gradient clipping. The learning rate starts at 1e-4 for DeepESD (the benchmark's value) and 1e-3 for the U-Nets, and may be lowered if training is unstable.
+- Training loop written by hand in plain PyTorch.
+- **Repeat runs:** each network is trained at least 3 times from different random seeds, and more if feasible. The number is set after timing the first full U-Net run (about 10 if a run takes under about 5 minutes) and is the same for every network. Scores are reported as the mean and range (or standard deviation, with 5 or more runs). One model is said to beat another only when the gap is larger than this spread.
+- Each run saves, under `runs/<name>/`: its settings, random seed, Git commit, training curve and scores. Model weights are kept locally and not committed.
+
+## Evaluation on 1981 to 2000
+
+- **Benchmark diagnostics** (MIT, `evaluation/diagnostics.py` at commit `950e749`) on each model's single-value prediction: daily RMSE, bias of mean rainfall, SDII, Rx1day, RALSD, and Wasserstein distance.
+- **CRPS** for climatology and the distribution model, and the CRPS skill score of the model against climatology. CRPS of single-value predictions equals their mean absolute error, so all models share one scale. For the distribution model, CRPS is estimated from random draws, in chunks on the card.
+- Scores are computed against the true rainfall, including days under 1 mm.
+- All cells are used in training. Every headline score is reported twice: over the whole 128 × 128 domain (comparable with the benchmark, whose scores include the sea) and over land only (terrain above 0).
+- **Uncertainty from the test period:** a block bootstrap by year. The 20 test years are resampled with replacement (whole years, to keep the correlation between neighbouring days), and each score is recomputed from the saved predictions, giving a confidence interval. Model comparisons are also bootstrapped as paired differences on the same resampled years. This is separate from, and reported alongside, the spread across repeat runs.
+- **Figures:** maps over land (terrain above 0) of one or two scores; one example day showing the inputs, the truth and each model's prediction.
+
+## Timing comparison
+
+The same model, data, batch size, settings and seed, trained once on the processor and once on the card. Data is preloaded in memory; whole passes are timed after one warm-up pass, with `torch.cuda.synchronize()` before each clock read on the card. Recorded: processor and card models, processor threads, PyTorch version, batch size, time per pass and per run, and peak card memory. Reported as one rounded speed-up with the table behind it. A larger batch size is a fair second row. Mixed precision is optional and never used for the gamma loss.
+
+## Tests
+
+Scaling statistics come only from 1961 to 1978; input and target dates match; no missing values reach a model; the Bernoulli-gamma loss matches `scipy.stats` for known parameters; predicted rainfall is never negative; each model can memorise 8 days; a perfect forecast scores zero error; the CRPS of a single-value forecast equals its mean absolute error; the processor and the card give the same loss on a fixed batch to within rounding. GitHub Actions runs the tests on a tiny made-up dataset with PyTorch's processor-only build; the card test is skipped there.
+
+## Tools
+
+Python with uv and a lock file; PyTorch, xarray, netCDF4, cftime, NumPy, SciPy, matplotlib, scoringrules; pytest, Ruff and ty. MIT licence for this repository's code.
+
+## Approaches considered
+
+- **Days under 1 mm.** Chosen: wet means more than 1 mm, and the gamma models the amount above 1 mm (as Baño-Medina et al. do in their published code). Rejected: a gamma on the full amount of days over 1 mm (wastes probability below 1 mm); wet meaning any rain (the gamma must fit near-zero drizzle, where log y blows up). Cost of the choice: days under 1 mm are predicted as exactly 0, a small CRPS penalty on drizzle days.
+- **Input scaling.** Chosen: per variable and per grid point. Rejected for now: one mean and standard deviation per variable, which keeps the fixed spatial pattern (and with it a hint of location for the convolutions). Planned as a later experiment.
+- **Upsampling.** Chosen: bilinear interpolation, then a convolution, at each × 2 decoder step. Rejected: transposed convolution and pixel shuffle (prone to checkerboard artefacts on exactly the fine detail being scored); interpolating the inputs to 128 × 128 first (every layer at full resolution, and interpolation invents detail that isn't there).
+
+## Open: grid alignment
+
+The benchmark paper says the input domain is larger than the target domain. If the 16 × 16 input grid (2°) covers a larger area than the 128 × 128 target grid (0.11°), a plain 16 → 128 upsampling would not line up geographically. The fix would be to resample the encoder's 16 × 16 features onto the target's latitudes and longitudes (bilinear) before refining at 32, 64 and 128 with terrain. To be settled in the first look at the data; DeepESD is unaffected.
+
+## Left to the builder
+
+Exact channel widths and convolution-block design within the parameter budget; the softplus floor values; the clipping threshold; the number of random draws for CRPS (enough that the estimate's noise is small next to differences between models); figure styling.
+
+## References
+
+- Rampal et al. (2026), CORDEX-ML-Bench, arXiv 2606.29172.
+- Data: Zenodo record 20985924, doi 10.5281/zenodo.15689546 (all versions).
+- Benchmark code: https://github.com/WCRP-CORDEX/ml-benchmark (MIT).
+- Baño-Medina, Manzanas and Gutiérrez (2020), Geoscientific Model Development 13, 2109.
+- Cannon (2008), Journal of Hydrometeorology 9, 1284.
