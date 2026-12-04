@@ -32,10 +32,10 @@ moved east (negative: west). The middle of the table is the grid as built.
 
 Comparing the two fields' maps on single days does not separate the right mapping
 from a wrong one. On 1961, the mean correlation between a day's map of coarse
-temperature and its map of fine temperature is 0.669 for the grid as
-built and 0.739 for the whole input grid stretched over the target area:
-higher for the wrong mapping. The check above is made in time at each point for
-this reason.
+temperature and its map of fine temperature is
+0.669 for the grid as built and 0.739 for the whole input grid stretched
+over the target area: higher for the wrong mapping. The check above is made in time
+at each point for this reason.
 
 ## What the check covers
 
@@ -48,4 +48,4 @@ this reason.
   but are not the same quantity, so the correlations are well below 1 and the highest
   need not be exactly at no move. Moves smaller than one input cell were not tried.
 
-Code at commit `852c8ec1be59261db715206b2f590531d3dcbe9e`.
+Code at commit `5b2cf5fea511674f3bfdfa5ddf9b7d39af7d3a1c`.
