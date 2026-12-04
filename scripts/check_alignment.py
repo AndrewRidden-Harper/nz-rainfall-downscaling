@@ -209,6 +209,9 @@ def report(table: dict, stretched: float, flipped: float, patterns: dict, commit
     str
         The document's text.
     """
+    # The two single-day pattern correlations, under short names for the text below.
+    as_built, wrong = patterns["as_built"], patterns["stretched"]
+
     # The one-cell moves: the eight neighbours of "no move".
     neighbours = [table[n, e] for n in (-1, 0, 1) for e in (-1, 0, 1) if (n, e) != (0, 0)]
 
@@ -254,10 +257,10 @@ def report(table: dict, stretched: float, flipped: float, patterns: dict, commit
         "",
         "Comparing the two fields' maps on single days does not separate the right mapping",
         "from a wrong one. On 1961, the mean correlation between a day's map of coarse",
-        f"temperature and its map of fine temperature is {patterns['as_built']:.3f} for the grid as",
-        f"built and {patterns['stretched']:.3f} for the whole input grid stretched over the target area:",
-        "higher for the wrong mapping. The check above is made in time at each point for",
-        "this reason.",
+        "temperature and its map of fine temperature is",
+        f"{as_built:.3f} for the grid as built and {wrong:.3f} for the whole input grid stretched",
+        "over the target area: higher for the wrong mapping. The check above is made in time",
+        "at each point for this reason.",
         "",
         "## What the check covers",
         "",
