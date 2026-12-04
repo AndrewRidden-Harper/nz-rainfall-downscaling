@@ -279,14 +279,19 @@ def sweep_report(rows: list[dict], repeats: list[dict], references: dict, commit
     dead = [r for r in rows if r["active_share"] == 0.0]
     lines.append("")
     if dead:
-        losses = [r["best_val"] for r in dead]
+        # Their losses, as one number if they agree to two decimal places.
+        low, high = (
+            f"{min(r['best_val'] for r in dead):.2f}",
+            f"{max(r['best_val'] for r in dead):.2f}",
+        )
+        losses = low if low == high else f"{low} to {high}"
         all_days = references["all_days_mean"]
         lines += [
             f"In {len(dead)} of the {len(rows)} runs the feature map is zero for every day and",
-            "grid point. Those networks give the same map every day (spread 0.00). Their loss,",
-            f"{min(losses):.2f} to {max(losses):.2f}, compares with {all_days:.2f} for the",
-            "all-days mean map. ReLU passes no gradient where its output is zero, so further",
-            "training cannot repair them.",
+            "grid point. Those networks give the same map every day (spread 0.00), and their",
+            f"loss is {losses}, against {all_days:.2f} for the mean map of all fitting days.",
+            "ReLU passes no gradient where its output is zero, so further training cannot",
+            "repair them.",
         ]
     else:
         lines.append("In this set of runs no network's feature map was zero everywhere.")
@@ -306,10 +311,11 @@ def sweep_report(rows: list[dict], repeats: list[dict], references: dict, commit
         lines.append("The runs agreed exactly this time.")
     else:
         lines += [
-            "The same seed did not give the same result. Some of the graphics card's routines",
-            "add numbers up in an order that varies from run to run, the last digits of the",
-            "loss differ, and early stopping then ends the runs at different epochs. Differences",
-            "of this size between two runs are therefore not evidence that one setting is better.",
+            "The same seed did not give the same result. PyTorch does not promise identical",
+            "results from run to run on a graphics card, because some of its routines there",
+            "are not deterministic; which routine is responsible was not looked into here.",
+            "The runs end at different epochs with different losses, so a difference of this",
+            "size between two runs is not evidence that one setting is better than another.",
         ]
 
     lines += ["", f"Code at commit `{commit}`.", ""]
