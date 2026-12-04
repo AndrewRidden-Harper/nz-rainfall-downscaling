@@ -166,7 +166,7 @@ def main() -> None:
             raise SystemExit(f"{run.name}: the check is for kind 'mse', not {config['kind']!r}.")
 
         # Build the network and fill it with the saved weights of its best epoch.
-        model = build_model(config["model"])
+        model = build_model(config["model"], config["kind"])
         model.load_state_dict(torch.load(run / "checkpoints" / "best.pt", map_location=device))
         model.to(device)
         model.eval()

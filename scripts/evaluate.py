@@ -178,7 +178,7 @@ def main() -> None:
 
         # Build the network, then fill it with the saved weights of the run's
         # best epoch. `map_location` puts them straight onto the device.
-        model = build_model(config["model"])
+        model = build_model(config["model"], config["kind"])
         weights = torch.load(args.run / "checkpoints" / "best.pt", map_location=device)
         model.load_state_dict(weights)
         model.to(device)

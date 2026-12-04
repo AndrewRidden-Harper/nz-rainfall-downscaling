@@ -7,13 +7,19 @@ in mm/day, the scaling uses the fitting years only, and no missing value reaches
 a model.
 """
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 import torch
 import xarray as xr
 
 from nzrain.data import (
+    COARSE_LAT,
+    COARSE_LON,
     FILES,
+    FINE_LAT,
+    FINE_LON,
     FIT_YEARS,
     VAL_YEARS,
     fit_scaler,
@@ -26,6 +32,10 @@ from .conftest import make_tiny_data
 
 # Decode dates with cftime, as the loading code does (the calendar has no 29 February).
 TIME_CODER = xr.coders.CFDatetimeCoder(use_cftime=True)
+
+# Where the benchmark data is kept on a machine that has it. The one test that
+# reads it is skipped elsewhere (for example on the CI machine).
+REAL_DATA = Path.home() / "data/cordex-ml-bench/NZ_domain"
 
 
 def test_dates_align(tiny_data_dir):
@@ -220,3 +230,41 @@ def test_static_fields(tiny_data_dir):
     # The terrain is standardised over the grid: mean 0 and spread 1. `std()`
     # divides by N - 1 where the loader divides by N, hence the loose tolerance.
     assert terrain.mean().abs() < 1e-5 and (terrain.std() - 1).abs() < 0.05
+
+
+@pytest.mark.skipif(not REAL_DATA.exists(), reason="needs the benchmark data files")
+def test_grid_constants_match_the_data_files():
+    """Check the grid coordinates written in the code against the real files.
+
+    The U-Net places its features on the rainfall grid using four pairs of
+    numbers in ``data.py``: the first and last latitude and longitude of each
+    grid. They were copied from the files by hand. This test reads every file
+    and confirms that the numbers are right, that both grids are evenly spaced
+    (so first and last are enough to know every cell), that latitude rises with
+    the row number, and that all periods and the terrain share the same grids.
+    """
+
+    def check(path: Path, lat_ends: tuple[float, float], lon_ends: tuple[float, float], n: int):
+        """Compare one file's latitudes and longitudes with the expected ends."""
+        ds = xr.open_dataset(path)
+        for name, (first, last) in (("lat", lat_ends), ("lon", lon_ends)):
+            values = ds[name].values.astype(np.float64)
+
+            # The number of cells, and the first and last centres.
+            assert len(values) == n
+            assert values[0] == pytest.approx(first, abs=1e-6)
+            assert values[-1] == pytest.approx(last, abs=1e-6)
+
+            # Evenly spaced, to within a hundred-thousandth of a degree (about
+            # a metre), and rising: south to north, west to east.
+            assert np.allclose(values, np.linspace(first, last, n), atol=2e-5)
+            assert (np.diff(values) > 0).all()
+
+    # The inputs and the rainfall of all three periods.
+    for period in ("train", "test_hist", "test_future"):
+        inputs_file, target_file = FILES[period]
+        check(REAL_DATA / inputs_file, COARSE_LAT, COARSE_LON, 16)
+        check(REAL_DATA / target_file, FINE_LAT, FINE_LON, 128)
+
+    # The terrain is on the rainfall grid.
+    check(REAL_DATA / FILES["static"][0], FINE_LAT, FINE_LON, 128)

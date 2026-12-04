@@ -32,6 +32,19 @@ FIT_YEARS = range(1961, 1979)
 # Years held back to decide when to stop training (1979 and 1980).
 VAL_YEARS = range(1979, 1981)
 
+# Where the two grids are, as the files' coordinates give them: the latitude and
+# longitude, in degrees, of the first and last cell centres along each axis.
+# Both grids are evenly spaced. Latitude rises with the row number (row 0 is the
+# southernmost) and longitude with the column number (column 0 is the
+# westernmost). Longitudes past 180 are east of the date line (187.5 is 172.5 W).
+# The input grid has 16 cells each way, 2 degrees apart, and covers a larger
+# area than the rainfall grid, which has 128 cells each way about 0.107 degrees
+# apart. A test compares these numbers with the files.
+COARSE_LAT = (-55.5, -25.5)
+COARSE_LON = (157.5, 187.5)
+FINE_LAT = (-47.5640983581543, -33.933292388916016)
+FINE_LON = (166.04061889648438, 179.6714324951172)
+
 # Where each period's files are: (inputs file, target file), or just the terrain file.
 FILES: dict[str, tuple[str, ...]] = {
     # Training period, 1961 to 1980: holds both the fitting and early-stopping years.

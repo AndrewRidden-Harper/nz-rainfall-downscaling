@@ -10,10 +10,11 @@ agree?
 import numpy as np
 import pytest
 import torch
+import torch.nn.functional as F
 
 from nzrain.data import Period
 from nzrain.losses import bernoulli_gamma_nll
-from nzrain.models import DeepESD
+from nzrain.models import DeepESD, UNet
 from nzrain.train import TrainConfig, batch_loss, evaluate_loss, train
 
 
@@ -83,6 +84,55 @@ def test_memorise_eight_days():
     first = result.history[0]["fit_loss"]
     last = result.history[-1]["val_loss"]
     assert last < 0.01 * first
+
+
+def test_unet_memorises_eight_days():
+    """Check that the U-Net and the loop can learn 8 days by heart.
+
+    As for DeepESD, the point is the wiring: if the loss, the gradients or the
+    update did not reach every part of the network, the error would not fall.
+    Two things differ from the DeepESD test. The "rainfall" maps are smooth,
+    because a network made of convolutions and interpolation cannot produce an
+    unrelated random number in every cell. And the bar is lower, because 120
+    steps on the processor are all that a routine test can afford: the error
+    must fall below a tenth of where it started and below half of the maps'
+    variance. A network that ignored its inputs and gave one fixed map could
+    not get under about seven eighths of the variance.
+    """
+    torch.manual_seed(0)
+
+    # 8 days of random inputs and a random terrain, with its averaged copy.
+    x = torch.randn(8, 15, 16, 16)
+    terrain = torch.randn(1, 128, 128)
+    terrain64 = F.avg_pool2d(terrain[None], kernel_size=2)[0]
+
+    # Smooth "rainfall" between 0 and 10 mm: random 4 x 4 maps enlarged to
+    # 128 x 128 by interpolation. `[:, 0]` drops the channel axis: (8, 128, 128).
+    small = torch.rand(8, 1, 4, 4) * 10
+    y = F.interpolate(small, size=(128, 128), mode="bilinear", align_corners=False)[:, 0]
+    days = make_period(x, y)
+
+    # One batch of 8 days per epoch, so 120 epochs are 120 update steps, with
+    # early stopping switched off by a patience as long as the run.
+    model = UNet()
+    cfg = TrainConfig(
+        model="unet",
+        kind="mse",
+        lr=1e-3,
+        batch_size=8,
+        max_epochs=120,
+        patience=120,
+        device="cpu",
+    )
+    result = train(cfg, model, days, days, terrain, terrain64)
+
+    # The loss before any update, and the lowest loss reached. The loop hands
+    # back the weights of that lowest point, so this is the returned network's loss.
+    first = result.history[0]["fit_loss"]
+    best = min(row["val_loss"] for row in result.history)
+
+    assert best < 0.1 * first
+    assert best < 0.5 * y.var().item()
 
 
 def test_early_stopping_restores_best():

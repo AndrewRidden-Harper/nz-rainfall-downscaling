@@ -36,8 +36,9 @@ from nzrain.runs import save_run
 # The learning rate each network uses, unless one is given on the command line.
 # DeepESD's was chosen on the early-stopping years from five candidates (see
 # docs/lr_sweep.md). The benchmark's own DeepESD script uses 1e-4, which trains
-# more slowly and stops at a higher loss here.
-DEFAULT_LR = {"deepesd": 3e-4}
+# more slowly and stops at a higher loss here. The U-Net's is the design's
+# starting value (docs/design.md).
+DEFAULT_LR = {"deepesd": 3e-4, "unet": 1e-3}
 
 
 @dataclass
@@ -467,7 +468,7 @@ def main() -> None:
     terrain, terrain64, _ = load_static(args.data_dir)
 
     # Build the network with its random starting weights.
-    model = build_model(args.model)
+    model = build_model(args.model, args.kind)
 
     # The settings of this run. The learning rate is the one given on the
     # command line, or else the network's usual one.
