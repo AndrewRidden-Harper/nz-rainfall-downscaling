@@ -1,0 +1,492 @@
+"""Train a network: the hand-written training loop, and a command to run it.
+
+Training means adjusting a network's weights so that its output gets closer to
+the rainfall of the fitting years. It happens in many small steps. Each step:
+
+1. takes a small random group of days (a "batch"),
+2. runs the network on them and measures how wrong it is (the "loss"),
+3. works out, for every weight, how the loss would change if that weight were
+   nudged (the "gradient", computed by backpropagation), and
+4. nudges every weight a little in the direction that lowers the loss.
+
+One pass through all the fitting days, batch by batch, is an "epoch". After each
+epoch the network is scored on the early-stopping years (1979 to 1980), which it
+never trains on. When that score has stopped improving, training stops, and the
+weights from the best epoch are kept ("early stopping").
+
+Usage: uv run python -m nzrain.train --model deepesd --seed 0 --device cuda
+"""
+
+import argparse
+import math
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+import torch
+import torch.nn.functional as F
+from torch import nn
+
+from nzrain.data import Period, load_static, load_training_split
+from nzrain.losses import bernoulli_gamma_nll
+from nzrain.models import build_model
+from nzrain.runs import save_run
+
+# The learning rate each network starts from, unless one is given on the command
+# line. 1e-4 is the value in the benchmark's DeepESD script.
+DEFAULT_LR = {"deepesd": 1e-4}
+
+
+@dataclass
+class TrainConfig:
+    """Hold the settings of one training run.
+
+    Attributes
+    ----------
+    model : str
+        Name of the network, such as ``"deepesd"``. Recorded with the run.
+    kind : {"mse", "bg"}
+        What the network outputs and which loss trains it. ``"mse"``: one map,
+        trained with mean squared error. ``"bg"``: the three parameters of a
+        Bernoulli-gamma distribution, trained with its negative log-likelihood.
+    lr : float
+        Learning rate: the size of each nudge to the weights. Too large and
+        training becomes unstable; too small and it is slow.
+    batch_size : int, default 32
+        Number of days in each batch.
+    max_epochs : int, default 50
+        The most passes through the fitting days that training may make.
+    patience : int, default 5
+        Stop after this many epochs in a row without a new lowest loss on the
+        early-stopping years.
+    clip_norm : float, default 1.0
+        Upper limit on the overall size of the gradient in one step. A rare huge
+        gradient (from an extreme rain day, say) is scaled down to this size, so
+        that one batch cannot throw the weights far off.
+    seed : int, default 0
+        Seed for the random order in which days are drawn.
+    device : str, default "cuda"
+        Where to compute: ``"cuda"`` for the graphics card, ``"cpu"`` for the
+        processor.
+    """
+
+    model: str
+    kind: Literal["mse", "bg"]
+    lr: float
+    batch_size: int = 32
+    max_epochs: int = 50
+    patience: int = 5
+    clip_norm: float = 1.0
+    seed: int = 0
+    device: str = "cuda"
+
+
+@dataclass
+class TrainResult:
+    """Hold what a training run produced.
+
+    Attributes
+    ----------
+    best_state : dict of str to torch.Tensor
+        The network's weights from the epoch with the lowest loss on the
+        early-stopping years, keyed by the name of each layer's weights.
+    history : list of dict
+        The training curve: one row per epoch, with the keys ``epoch`` (counted
+        from 1), ``fit_loss``, ``val_loss`` and ``seconds``.
+    """
+
+    best_state: dict[str, torch.Tensor]
+    history: list[dict]
+
+
+def batch_loss(kind: Literal["mse", "bg"], out: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+    """Measure how wrong a network's output is on a batch of days, as one number.
+
+    Parameters
+    ----------
+    kind : {"mse", "bg"}
+        Which loss to use; see `TrainConfig`.
+    out : torch.Tensor, shape (B, 1, H, W) or (B, 3, H, W)
+        The network's output for B days: one channel for ``"mse"``, three for
+        ``"bg"``.
+    y : torch.Tensor, shape (B, H, W)
+        The rainfall that fell on those days, in mm/day.
+
+    Returns
+    -------
+    torch.Tensor, scalar
+        The loss, averaged over every day and grid cell in the batch. Lower is
+        better. It is connected to the network's weights, so gradients can be
+        computed from it.
+    """
+    if kind == "mse":
+        # Mean squared error: the average of (predicted - observed) squared, in
+        # mm squared. `out[:, 0]` drops the channel axis so the shapes match.
+        return F.mse_loss(out[:, 0], y)
+
+    # Bernoulli-gamma: minus the average log-probability that the predicted
+    # distributions give to the rainfall that fell (see losses.py).
+    return bernoulli_gamma_nll(out, y)
+
+
+def evaluate_loss(
+    model: nn.Module,
+    kind: Literal["mse", "bg"],
+    period: Period,
+    terrain: torch.Tensor | None,
+    terrain64: torch.Tensor | None,
+    batch_size: int = 256,
+) -> float:
+    """Compute a network's mean loss over a whole period, without training on it.
+
+    This is how the network is scored on the early-stopping years after each
+    epoch. Nothing here changes the weights.
+
+    Parameters
+    ----------
+    model : torch.nn.Module
+        The network to score.
+    kind : {"mse", "bg"}
+        Which loss to use; see `TrainConfig`.
+    period : Period
+        The days to score, on the same device as the network.
+    terrain : torch.Tensor or None
+        Terrain height, shape (1, H, W), for networks that use it.
+    terrain64 : torch.Tensor or None
+        Terrain height at half resolution, likewise.
+    batch_size : int, default 256
+        Days to process at a time. It only limits memory use; it does not change
+        the result beyond rounding.
+
+    Returns
+    -------
+    float
+        The loss averaged over all the period's days and grid cells.
+    """
+    # Remember the network's mode, then switch to evaluation mode (see the same
+    # steps in `models.predict_rain`).
+    was_training = model.training
+    model.eval()
+
+    # Number of days, and a running total of (batch loss x days in the batch).
+    n_days = len(period.x)
+    total = 0.0
+
+    # No gradients are needed to measure the loss, only to train.
+    with torch.no_grad():
+        # Go through the days in order, a block at a time.
+        for start in range(0, n_days, batch_size):
+            # This block's inputs and rainfall. The last block may be shorter.
+            x = period.x[start : start + batch_size]
+            y = period.y[start : start + batch_size]
+
+            # The block's mean loss, as an ordinary Python number (`.item()`).
+            loss = batch_loss(kind, model(x, terrain, terrain64), y).item()
+
+            # Weight it by the block's number of days, so that a short last block
+            # counts for less. The total divided by all days is then the true mean.
+            total += loss * len(x)
+
+    # Put the network back in the mode it was in.
+    model.train(was_training)
+
+    return total / n_days
+
+
+def _clock(device: torch.device) -> float:
+    """Read a stopwatch, waiting first for the graphics card to finish its work.
+
+    Parameters
+    ----------
+    device : torch.device
+        The device the computation runs on.
+
+    Returns
+    -------
+    float
+        A time in seconds. Only the difference between two readings means anything.
+    """
+    # The card works in the background: PyTorch hands it a job and moves on at
+    # once. `synchronize` waits until every job handed over so far is done, so
+    # that the time read below includes them.
+    if device.type == "cuda":
+        torch.cuda.synchronize()
+
+    return time.perf_counter()
+
+
+def train(
+    cfg: TrainConfig,
+    model: nn.Module,
+    fit: Period,
+    val: Period,
+    terrain: torch.Tensor | None,
+    terrain64: torch.Tensor | None,
+) -> TrainResult:
+    """Train a network with early stopping, and leave the best weights in it.
+
+    Parameters
+    ----------
+    cfg : TrainConfig
+        The run's settings.
+    model : torch.nn.Module
+        The network to train. It is moved to ``cfg.device`` and changed in
+        place: when this function returns it holds the best epoch's weights.
+    fit : Period
+        The fitting years (1961 to 1978), with scaled inputs. The weights are
+        adjusted to match these days.
+    val : Period
+        The early-stopping years (1979 to 1980), with scaled inputs. They are
+        used only to decide when to stop and which epoch's weights to keep.
+    terrain : torch.Tensor or None
+        Terrain height, shape (1, 128, 128), for networks that use it.
+    terrain64 : torch.Tensor or None
+        Terrain height at half resolution, shape (1, 64, 64), likewise.
+
+    Returns
+    -------
+    TrainResult
+        The best epoch's weights and the training curve.
+
+    Raises
+    ------
+    RuntimeError
+        If the loss stops being a finite number, which means training has broken
+        down (often because the learning rate is too high).
+
+    Notes
+    -----
+    Why stop early, and why on separate years? The loss on the fitting years
+    keeps falling for as long as training runs, because a network with millions
+    of weights can start to memorise those particular days. Memorising does not
+    help on other days. The early-stopping years show when that begins: their
+    loss stops falling and starts to rise. The test years (1981 to 2000) are not
+    used for this, so that they stay a fair exam.
+
+    The fitting loss recorded for an epoch is the average over its batches, each
+    measured just before the weights were updated on that batch. The
+    early-stopping loss is measured after the epoch's last update. So early in
+    training the fitting loss can be the higher of the two.
+
+    On the graphics card, two runs with the same seed can still differ in their
+    last digits, because some of its routines add numbers up in an order that
+    varies from run to run.
+    """
+    # ------------------------------------------------------------------ set up
+
+    # Where to compute: the graphics card or the processor.
+    device = torch.device(cfg.device)
+
+    # Move the network's weights there, and both periods of data. The whole
+    # fitting period is about 0.5 GB, so it fits on the card at once, and no
+    # data needs to be copied to the card during training.
+    model.to(device)
+    fit, val = fit.to(device), val.to(device)
+
+    # The terrain too, for the networks that use it.
+    if terrain is not None:
+        terrain = terrain.to(device)
+    if terrain64 is not None:
+        terrain64 = terrain64.to(device)
+
+    # The optimizer is what changes the weights. It is given the weights to look
+    # after (`model.parameters()`) and the learning rate. Adam is the usual
+    # choice: it adapts the size of the nudge for each weight separately, using
+    # a running record of that weight's recent gradients.
+    optimizer = torch.optim.Adam(model.parameters(), lr=cfg.lr)
+
+    # A random number generator, started from the seed, for shuffling the days.
+    # Having its own generator makes the shuffles repeatable from run to run.
+    shuffler = torch.Generator(device=device).manual_seed(cfg.seed)
+
+    # Number of fitting days.
+    n_days = len(fit.x)
+
+    # Bookkeeping for early stopping: the lowest early-stopping loss seen so
+    # far, the weights that gave it, and how many epochs have passed since then.
+    best_val = math.inf
+    best_state: dict[str, torch.Tensor] = {}
+    epochs_since_best = 0
+
+    # The training curve: one row per epoch.
+    history: list[dict] = []
+
+    # ------------------------------------------------------------- the epochs
+
+    # One epoch is one pass through all the fitting days. Epochs count from 1.
+    for epoch in range(1, cfg.max_epochs + 1):
+        # Start the stopwatch for this epoch.
+        started = _clock(device)
+
+        # Put the network in training mode (the scoring at the end of the
+        # previous epoch may have left it in evaluation mode).
+        model.train()
+
+        # Shuffle: a random order of the day numbers 0 to n_days - 1, new in
+        # every epoch. Random batches mix seasons and years, so each batch is a
+        # small fair sample of the climate, and no two epochs use the same batches.
+        order = torch.randperm(n_days, device=device, generator=shuffler)
+
+        # Running total of the loss over this epoch, kept on the device.
+        loss_sum = torch.zeros((), device=device)
+
+        # ---------------------------------------------------------- the batches
+
+        # Step through the shuffled days one batch at a time: positions 0 to 31,
+        # then 32 to 63, and so on. Each trip round this loop is one update of
+        # the weights.
+        for start in range(0, n_days, cfg.batch_size):
+            # The day numbers in this batch. The last batch may be smaller.
+            idx = order[start : start + cfg.batch_size]
+
+            # Those days' inputs, (B, 15, 16, 16), and rainfall, (B, 128, 128).
+            x, y = fit.x[idx], fit.y[idx]
+
+            # 1. Clear the gradients left over from the previous batch. PyTorch
+            #    adds new gradients on top of the old ones unless told to start
+            #    again from zero.
+            optimizer.zero_grad()
+
+            # 2. Forward pass: run the network on the batch. PyTorch records
+            #    every calculation on the way, so that it can be traced back.
+            out = model(x, terrain, terrain64)
+
+            # 3. The loss: one number that says how wrong the output is.
+            loss = batch_loss(cfg.kind, out, y)
+
+            # 4. Backward pass (backpropagation): go back through the recorded
+            #    calculations and work out the gradient, which is, for every
+            #    weight, how much the loss would rise if that weight were raised
+            #    a little. The result is stored next to each weight.
+            loss.backward()
+
+            # 5. Clip: if the gradient as a whole is longer than `clip_norm`,
+            #    scale it down to that length. Its direction is unchanged.
+            nn.utils.clip_grad_norm_(model.parameters(), cfg.clip_norm)
+
+            # 6. Update: move every weight a small step against its gradient,
+            #    the direction that lowers the loss. The learning rate sets the
+            #    size of the step.
+            optimizer.step()
+
+            # Add this batch's loss to the epoch's total, weighted by its number
+            # of days. `detach` takes the number alone, without the record of
+            # how it was calculated, which is no longer needed.
+            loss_sum += loss.detach() * len(idx)
+
+        # ------------------------------------------------- the end of the epoch
+
+        # The mean loss over the fitting days in this epoch.
+        fit_loss = loss_sum.item() / n_days
+
+        # Score the network on the early-stopping years. No weights change here.
+        val_loss = evaluate_loss(model, cfg.kind, val, terrain, terrain64)
+
+        # Stop the stopwatch and add this epoch's row to the training curve.
+        seconds = _clock(device) - started
+        history.append(
+            {"epoch": epoch, "fit_loss": fit_loss, "val_loss": val_loss, "seconds": seconds}
+        )
+        print(
+            f"epoch {epoch:3d}  fit loss {fit_loss:9.4f}  "
+            f"early-stopping loss {val_loss:9.4f}  {seconds:6.2f} s"
+        )
+
+        # If a loss is infinite or NaN, the weights are ruined and no further
+        # step can repair them. Stop with a clear message.
+        if not (math.isfinite(fit_loss) and math.isfinite(val_loss)):
+            raise RuntimeError(f"The loss is not finite at epoch {epoch}; try a lower lr")
+
+        # Early stopping. Is this the lowest early-stopping loss so far?
+        if val_loss < best_val:
+            # Yes: remember it, and keep a copy of the weights as they are now.
+            # `clone` makes a real copy. Without it the saved weights would keep
+            # changing as training went on.
+            best_val = val_loss
+            best_state = {name: value.clone() for name, value in model.state_dict().items()}
+            epochs_since_best = 0
+        else:
+            # No: count one more epoch without improvement, and stop once there
+            # have been `patience` of them in a row.
+            epochs_since_best += 1
+            if epochs_since_best >= cfg.patience:
+                break
+
+    # Put the best epoch's weights back into the network. The weights it holds
+    # now are from the last epoch, which was not the best if training stopped early.
+    model.load_state_dict(best_state)
+
+    return TrainResult(best_state=best_state, history=history)
+
+
+def main() -> None:
+    """Train one network on the benchmark data, as asked on the command line.
+
+    Reads the settings from the command line, loads the data, trains, and saves
+    the run's record under ``runs/<model>-<kind>-seed<seed>/``.
+    """
+    # Describe the command-line options. `argparse` reads them, checks them and
+    # prints a help text for `--help`.
+    parser = argparse.ArgumentParser(description="Train a network to downscale daily rainfall.")
+    parser.add_argument("--model", choices=sorted(DEFAULT_LR), default="deepesd")
+    parser.add_argument("--kind", choices=["mse", "bg"], default="mse")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--device", default="cuda")
+    parser.add_argument("--lr", type=float, default=None, help="default: the model's usual value")
+    parser.add_argument(
+        "--data-dir", type=Path, default=Path.home() / "data/cordex-ml-bench/NZ_domain"
+    )
+    parser.add_argument("--runs-dir", type=Path, default=Path("runs"))
+    args = parser.parse_args()
+
+    # Seed PyTorch's global random numbers. They set the network's starting
+    # weights, so the same seed gives the same starting point.
+    torch.manual_seed(args.seed)
+
+    # Load the fitting and early-stopping years (scaled), and the terrain.
+    fit, val, _ = load_training_split(args.data_dir)
+    terrain, terrain64, _ = load_static(args.data_dir)
+
+    # Build the network with its random starting weights.
+    model = build_model(args.model)
+
+    # The settings of this run. The learning rate is the one given on the
+    # command line, or else the network's usual one.
+    lr = args.lr if args.lr is not None else DEFAULT_LR[args.model]
+    cfg = TrainConfig(model=args.model, kind=args.kind, lr=lr, seed=args.seed, device=args.device)
+
+    # Train, timing the whole run.
+    started = time.perf_counter()
+    result = train(cfg, model, fit, val, terrain, terrain64)
+    total_seconds = time.perf_counter() - started
+
+    # Save the settings and the training curve. There are no scores yet: the
+    # evaluation script adds them later.
+    run_dir = args.runs_dir / f"{args.model}-{args.kind}-seed{args.seed}"
+    save_run(run_dir, cfg, result.history, None)
+
+    # Save the best weights as well, moved to the processor so that the file can
+    # be opened on a machine without a graphics card. This folder is not
+    # committed to Git: the file is too large.
+    checkpoints = run_dir / "checkpoints"
+    checkpoints.mkdir(parents=True, exist_ok=True)
+    torch.save({k: v.cpu() for k, v in result.best_state.items()}, checkpoints / "best.pt")
+
+    # A short summary: the best epoch is the row with the lowest early-stopping loss.
+    best = min(result.history, key=lambda row: row["val_loss"])
+    print(
+        f"best epoch {best['epoch']} of {len(result.history)}: "
+        f"early-stopping loss {best['val_loss']:.4f}; {total_seconds:.1f} s in all"
+    )
+
+    # The most card memory in use at any moment of the run.
+    if torch.device(args.device).type == "cuda":
+        print(f"peak card memory {torch.cuda.max_memory_allocated() / 1e9:.2f} GB")
+    print(f"saved to {run_dir}")
+
+
+# Run `main` only when this file is run as a program (`python -m nzrain.train`),
+# not when another file imports it.
+if __name__ == "__main__":
+    main()
