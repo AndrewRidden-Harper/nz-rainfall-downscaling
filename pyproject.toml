@@ -13,6 +13,7 @@ dependencies = [
     "netcdf4>=1.7",
     "numpy>=2.0",
     "scipy>=1.14",
+    "tqdm>=4.66",
     "xarray>=2025.1",
 ]
 
@@ -45,6 +46,9 @@ explicit = true
 
 [tool.ruff]
 line-length = 100
+# The benchmark authors' code is kept exactly as they wrote it, so Ruff neither
+# checks nor reformats it.
+extend-exclude = ["src/nzrain/benchmark/diagnostics.py", "src/nzrain/benchmark/indices.py"]
 
 [tool.ruff.lint]
 # D checks docstrings; the numpy convention below makes them follow numpydoc.
@@ -53,9 +57,13 @@ select = ["E", "F", "I", "UP", "B", "NPY", "D"]
 [tool.ruff.lint.pydocstyle]
 convention = "numpy"
 
+[tool.ty.src]
+# Likewise, the type checker skips the benchmark authors' code.
+exclude = ["src/nzrain/benchmark/diagnostics.py", "src/nzrain/benchmark/indices.py"]
+
 [tool.pytest.ini_options]
 # Also run the examples written in docstrings, so they cannot go out of date.
-testpaths = ["tests", "src"]
+testpaths = ["tests", "src", "scripts"]
 addopts = "--doctest-modules"
 
 [build-system]
