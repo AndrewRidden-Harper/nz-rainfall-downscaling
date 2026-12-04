@@ -41,7 +41,8 @@ def describe(name: str, path: Path) -> xr.Dataset:
             continue
         a = da.values
         nan = np.isnan(a)
-        msg = f"  {var}: dtype={da.dtype} units={units} min={np.nanmin(a):.4g} max={np.nanmax(a):.4g}"
+        msg = f"  {var}: dtype={da.dtype} units={units}"
+        msg += f" min={np.nanmin(a):.4g} max={np.nanmax(a):.4g}"
         msg += f" NaN={nan.sum()}"
         if nan.any() and "time" in da.dims:
             days = nan.reshape(nan.shape[0], -1).any(axis=1)
@@ -68,7 +69,8 @@ def main(root: Path) -> None:
     print(f"  train days with any NaN input: {days_with_nan.sum()}")
 
     pr = ds["train target"]["pr"].values.astype(np.float32)
-    print(f"  train pr: mean {pr.mean():.3f}, 99.9th pct {np.percentile(pr, 99.9):.1f}, max {pr.max():.1f}")
+    p999 = np.percentile(pr, 99.9)
+    print(f"  train pr: mean {pr.mean():.3f}, 99.9th pct {p999:.1f}, max {pr.max():.1f}")
     print(f"  train pr: share of cell-days > 1 mm: {(pr > 1).mean():.3f}")
 
 
