@@ -1,0 +1,57 @@
+[project]
+name = "nzrain"
+version = "0.1.0"
+description = "Downscaling daily rainfall over New Zealand with a small PyTorch model (a learning project)"
+authors = [
+    { name = "Andrew Ridden-Harper", email = "52001209+AndrewRidden-Harper@users.noreply.github.com" }
+]
+license = "MIT"
+requires-python = ">=3.13"
+dependencies = [
+    "cftime>=1.6",
+    "matplotlib>=3.9",
+    "netcdf4>=1.7",
+    "numpy>=2.0",
+    "scipy>=1.14",
+    "xarray>=2025.1",
+]
+
+[project.optional-dependencies]
+# Choose one: `uv sync --extra cu132` on the desktop, `uv sync --extra cpu` in CI.
+cpu = ["torch>=2.15"]
+cu132 = ["torch>=2.15"]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.8", "ty>=0.0.1a1", "scoringrules>=0.7"]
+
+[tool.uv]
+conflicts = [[{ extra = "cpu" }, { extra = "cu132" }]]
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-cu132", extra = "cu132" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu132"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "NPY"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[build-system]
+requires = ["uv_build>=0.13.12,<0.14.0"]
+build-backend = "uv_build"
