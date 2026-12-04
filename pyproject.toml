@@ -53,11 +53,6 @@ select = ["E", "F", "I", "UP", "B", "NPY", "D"]
 [tool.ruff.lint.pydocstyle]
 convention = "numpy"
 
-[tool.ruff.lint.per-file-ignores]
-# Tests and scripts are not yet converted to numpydoc.
-"tests/*" = ["D"]
-"scripts/*" = ["D"]
-
 [tool.pytest.ini_options]
 # Also run the examples written in docstrings, so they cannot go out of date.
 testpaths = ["tests", "src"]
