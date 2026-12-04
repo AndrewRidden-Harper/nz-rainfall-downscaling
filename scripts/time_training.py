@@ -10,6 +10,7 @@ its times longer and the comparison unfair.
 Usage:
     uv run python scripts/time_training.py
     uv run python scripts/time_training.py --batch-sizes 32 256 --epochs 3
+    uv run python scripts/time_training.py --model unet --append
 """
 
 import argparse
@@ -30,8 +31,8 @@ def parse_args() -> argparse.Namespace:
     Returns
     -------
     argparse.Namespace
-        The options: ``model``, ``batch_sizes``, ``epochs``, ``data_dir`` and
-        ``out``.
+        The options: ``model``, ``batch_sizes``, ``epochs``, ``data_dir``,
+        ``out`` and ``append``.
     """
     parser = argparse.ArgumentParser(description="Time training on the processor and the card.")
     parser.add_argument("--model", choices=sorted(DEFAULT_LR), default="deepesd")
@@ -41,6 +42,11 @@ def parse_args() -> argparse.Namespace:
         "--data-dir", type=Path, default=Path.home() / "data/cordex-ml-bench/NZ_domain"
     )
     parser.add_argument("--out", type=Path, default=Path("docs/timing.md"))
+    parser.add_argument(
+        "--append",
+        action="store_true",
+        help="add this report below what the output file already holds, in place of replacing it",
+    )
     return parser.parse_args()
 
 
@@ -81,6 +87,13 @@ def main() -> None:
     # Turn the results into the Markdown document, show it and save it.
     report = timing_report(results, args.model, git_commit())
     print(report)
+
+    # With --append, keep the document that is already there (another network's
+    # report, with its own record of the machine and the code) and put this
+    # report below it.
+    if args.append and args.out.exists():
+        report = args.out.read_text().rstrip("\n") + "\n\n" + report
+
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(report)
     print(f"saved to {args.out}")
