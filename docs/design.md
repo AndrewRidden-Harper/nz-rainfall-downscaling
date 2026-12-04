@@ -12,11 +12,11 @@ This is a learning project, built to get hands-on experience with deep learning 
 
 **Goals, in order** (each one is a complete state that can be written up):
 
-1. A tested data pipeline; a climatology baseline; the benchmark's reference network (DeepESD) trained on the graphics card and scored on 1981 to 2000; a processor-versus-card timing comparison.
+1. A tested data pipeline; a climatology baseline; DeepESD, the network of the training example in the benchmark's code repository, trained on the graphics card and scored on 1981 to 2000; a processor-versus-card timing comparison.
 2. A small U-Net trained with mean squared error and scored the same way.
 3. The same U-Net predicting a Bernoulli-gamma distribution per grid cell, scored with CRPS against climatology.
 
-**Non-goals for now:** calibration checks, the 2080 to 2099 period, ensembles and generative models (later goals); temperature; the benchmark's "imperfect" framework; submitting results to the benchmark.
+**Non-goals for now:** calibration checks, the 2080 to 2099 period, ensembles and generative models (later goals); temperature; the benchmark's "imperfect" evaluation setting, in which a trained model is given the global climate model's own fields as inputs (Rampal et al., Fig. 2: "imperfect" there refers to evaluation only); submitting results to the benchmark.
 
 **Anti-goals:** claiming more than the runs show; hiding where a baseline does as well as a model; code that cannot be read in full; leakage of test years into training.
 
@@ -42,15 +42,15 @@ The split is by whole years, not random days, because neighbouring days are corr
 
 ## Preprocessing
 
-- **Inputs:** each of the 15 variables is standardised separately at each of the 16 × 16 grid points, using its mean and standard deviation over 1961 to 1978 only. This matches the benchmark's DeepESD script and Baño-Medina et al. (2020).
+- **Inputs:** each of the 15 variables is standardised separately at each of the 16 × 16 grid points, using its mean and standard deviation over 1961 to 1978 only. This matches the DeepESD script in the benchmark's code repository and Baño-Medina et al. (2020).
 - **Terrain:** standardised with its own mean and standard deviation over the 128 × 128 grid. A copy averaged to 64 × 64 is also kept.
-- **Rainfall:** unchanged (raw values) for the mean-squared-error models, as in the benchmark's DeepESD script. For the distribution model, see its loss below.
+- **Rainfall:** unchanged (raw values) for the mean-squared-error models, as in the DeepESD script in the benchmark's code repository. For the distribution model, see its loss below.
 - All of a period's tensors are loaded onto the graphics card once. Batches are drawn by indexing on the card, so no disk or host-to-card transfer happens inside the training loop.
 
 ## Models
 
 1. **Climatology.** For each grid cell and calendar month, the 1961 to 1978 rainfall values. Its mean is the single-value forecast; the values themselves are an ensemble for CRPS.
-2. **DeepESD.** The benchmark's reference network (MIT licence, `WCRP-CORDEX/ml-benchmark` commit `950e749`, `training/training.py`): three 3 × 3 convolutions with 50, 25 and 1 filters and ReLU, then one dense layer to 128 × 128 outputs, about 4.2 million parameters. Rewritten in this repository with the licence notice kept. Trained with mean squared error and early stopping (below), instead of the script's fixed 10 passes.
+2. **DeepESD.** The network of the training example in the benchmark's code repository (MIT licence, `WCRP-CORDEX/ml-benchmark` commit `950e749`, `training/training.py`): three 3 × 3 convolutions with 50, 25 and 1 filters and ReLU, then one dense layer to 128 × 128 outputs, about 4.2 million parameters. Rewritten in this repository with the licence notice kept. Trained with mean squared error and early stopping (below), instead of the script's fixed 10 passes. The benchmark paper names no reference network. Its sect. 2.3.1 describes two contributed models with this layout of three convolutions and a dense layer, and the DeepESD here is neither of them. DeepESD-IFCAv1 is trained with an asymmetric loss on rainfall standardised at each grid point, and DeepESD-IDL with a Bernoulli-gamma loss on unscaled rainfall (sect. 2.3.1; supplement, Tables S1 and S2). The DeepESD here is trained with squared error on unscaled rainfall, so it differs from both in its loss, and from DeepESD-IFCAv1 in the scaling of rainfall as well. All three standardise the inputs at each grid point. (The paper's figures also list an entry named DeepESDcrps_IFCAv2, which its text does not describe.)
 3. **U-Net, mean squared error.** Encoder on the 16 × 16 inputs: two convolution blocks per level, 16 → 8 → 4 by 2 × 2 max pooling, with skip connections back up to 16 × 16. Decoder: the 16 × 16 features cover a larger area than the target (see Grid alignment), so the first decoder step resamples them bilinearly onto a 32 × 32 grid covering exactly the target area, whose cell centres are the centres of the target's 4 × 4 blocks. Then 32 → 64 → 128, each × 2 step being bilinear interpolation followed by a 3 × 3 convolution block. Terrain joins as an extra channel at 64 × 64 (averaged copy) and 128 × 128. Channel widths are chosen to give about 0.2 to 0.6 million parameters. One output channel. As built: 32, 64 and 128 feature maps in the encoder (at 16, 8 and 4 cells across) and 64, 32 and 16 in the decoder (at 32, 64 and 128 cells across), which makes 565,505 weights. Every block is two 3 × 3 convolutions, each followed by ReLU, with no normalisation layers.
 4. **U-Net, Bernoulli-gamma.** The same network with three output channels per cell:
    - p, the probability of a wet day (more than 1 mm), through a sigmoid;
@@ -79,7 +79,7 @@ The split is by whole years, not random days, because neighbouring days are corr
 
 - **Benchmark diagnostics** (MIT, `evaluation/diagnostics.py` at commit `950e749`) on each model's single-value prediction: daily RMSE, bias of mean rainfall, SDII, Rx1day, RALSD, and Wasserstein distance.
   - `evaluation/indices.py` is copied as well, because SDII and Rx1day are defined there. Both files are kept unchanged.
-  - RMSE is computed over the days at each cell and then averaged over the cells, as in the benchmark's examples. Each bias is reported with its sign and as the mean of its absolute values (the benchmark's summary).
+  - RMSE is computed over the days at each cell and then averaged over the cells, as in the benchmark repository's code. Each bias is reported with its sign and as the mean of its absolute values (the summary the repository's code gives). How these scores differ from the definitions in the benchmark paper is set out in `docs/results.md` ("How these scores relate to the benchmark paper's").
   - The Wasserstein distance is computed by sorting, which gives the same number as the benchmark's function (a test checks this) with much less memory: the benchmark's function needed 22 GB for a period of 20 years.
   - RALSD is reported for the whole domain only, because a power spectrum needs a full rectangle of cells.
 - **Scored once:** `scripts/evaluate.py` scores the early-stopping years by default and refuses a test period unless `--final` is given.

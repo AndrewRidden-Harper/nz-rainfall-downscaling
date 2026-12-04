@@ -23,8 +23,8 @@ from nzrain.losses import bg_mean
 # that came out as exactly 0 would stop training.
 PARAM_FLOOR = 1e-3
 
-# The DeepESD network below has the same layers as the reference model in the
-# CORDEX-ML-Bench training script:
+# The DeepESD network below has the same layers as the model in the training
+# example of the CORDEX-ML-Bench code repository:
 #     https://github.com/WCRP-CORDEX/ml-benchmark, file training/training.py,
 #     commit 950e74927ca8af2898458e0e5dea4d2bf78e60f0.
 # That code is under the MIT License, Copyright (c) 2026 CORDEX. The full licence
@@ -32,7 +32,7 @@ PARAM_FLOOR = 1e-3
 
 
 class DeepESD(nn.Module):
-    """The benchmark's reference network: three convolutions, then a dense layer.
+    """The benchmark repository's example network: three convolutions, then a dense layer.
 
     The network works in two stages:
 

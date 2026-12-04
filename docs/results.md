@@ -7,7 +7,7 @@ Each section reports one stage of the project. Every number comes from the files
 ### What was compared
 
 - **Climatology**, the baseline. Its single-value prediction for a day is the mean rainfall map of that calendar month in the fitting years, 1961 to 1978. For CRPS it is scored as a distribution: all the fitting years' days of that calendar month, used as an ensemble.
-- **DeepESD**, a small convolutional network trained on squared error. It predicts one rainfall map from the day's 15 coarse input fields. It was trained 10 times, from seeds 0 to 9, at learning rate 3e-4 with early stopping on 1979 to 1980. The learning rate was chosen on those two years (`docs/lr_sweep.md`).
+- **DeepESD**, a small convolutional network trained on squared error. Its layers are those of the training example in the benchmark's code repository. It is not one of the benchmark paper's models: the paper's two DeepESD entries are trained with other losses (`docs/design.md`, "Models"). It predicts one rainfall map from the day's 15 coarse input fields. It was trained 10 times, from seeds 0 to 9, at learning rate 3e-4 with early stopping on 1979 to 1980. The learning rate was chosen on those two years (`docs/lr_sweep.md`).
 
 Both were scored on the 7,300 days of 1981 to 2000. Those years were scored once, after DeepESD's settings were fixed, and no setting was changed afterwards. All of the data are simulated: the "true" rainfall is a regional climate model's, and the inputs are that model's own fields, coarsened.
 
@@ -73,6 +73,19 @@ How to read the tables:
 | Wasserstein distance (mm/day) | 4.118 | 1.262 | 0.0649 | −2.855 |
 | CRPS (mm/day) | 3.994 [3.897, 4.084] | 3.353 [3.271, 3.431] | 0.0478 | −0.642 [−0.677, −0.609] |
 | CRPS skill against climatology | 0.000 [0.000, 0.000] | 0.161 [0.154, 0.168] | 0.0120 | 0.161 [0.154, 0.168] |
+
+### How these scores relate to the benchmark paper's
+
+The benchmark is described in Rampal et al. (2026, arXiv 2606.29172). Where the benchmark's code repository has a function for a score, that function is used here. The scores differ from the paper's definitions in these ways.
+
+- **RMSE.** Here it is the root-mean-square error over the days at each cell, then the mean over the cells. That is what the repository's code does, and what the opening of the paper's sect. 2.4 describes (metrics "computed at the grid-point level and spatially averaged"). The paper's Eq. 3, as printed, takes one square root over all days and cells together, which gives a number that is never smaller.
+- **RALSD.** Here it is the repository's function, copied unchanged: each data set's power spectra are averaged over the days first, and the score is the mean over wavenumbers of the squared difference in decibels, with no square root (dB²). The paper's Eq. 5 takes the square root of the mean squared difference of the log spectra, and its text says the score is computed for each day and then averaged over the days.
+- **Mean rainfall, SDII and Rx1day.** Here each is reported as a bias: at each cell, the prediction's value over the period minus the truth's, then the mean over cells of that difference and of its absolute value. The paper scores each as the root-mean-square difference between the predicted and the true map (Table 3; sect. 2.4).
+- **Wet days.** The SDII function copied from the repository counts a day as wet at 1 mm or more, as the paper's Eq. 4 does. The Bernoulli-gamma loss in this project counts a day as wet above 1 mm.
+- **Scores the paper's table does not have.** MAE, CRPS and the Wasserstein distance are not among the paper's core metrics (Table 3). For the distribution of daily rainfall the paper uses a logarithmic histogram distance (Eq. 7), which is not computed here. The Wasserstein distance here is the quantity computed by a function in the repository.
+- **Period.** The scores here are for 1981 to 2000, the period the files hold and the one in the caption of the paper's Table 3. Other parts of the paper give 1981 to 2010 (`docs/data_notes.md`).
+
+For these reasons, and because the training choices differ, the numbers here are not comparable with those in the paper's tables, and no comparison is made.
 
 ### Findings
 

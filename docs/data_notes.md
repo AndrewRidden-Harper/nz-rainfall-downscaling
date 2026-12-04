@@ -16,6 +16,8 @@ From `scripts/first_look.py`, run on 4 December 2026 on Zenodo record 20985924 (
 
 The zip also holds a combined 40-year training set (`Emulator_hist_future`), "imperfect" test inputs, a mid-century period (2041 to 2060) and runs driven by EC-Earth3. None are used yet.
 
+The benchmark paper (Rampal et al. 2026) does not give the periods the same way throughout. The historical test period is 1981 to 2010 in its sect. 2.2.2, in Table 2 and in the labels of Fig. 1, and 1981 to 2000 in the caption of Table 3 and elsewhere in sects. 2.4, 2.5 and 3 (the caption of Fig. 3 has 1981 to 2010). The end-of-century period is 2080 to 2099 in its text and 2081 to 2099 in a label of Fig. 1. The files hold 1981 to 2000 and 2080 to 2099, each with 7,300 days. The future period the paper's scores are for is the mid-century one, 2041 to 2060 (Table 3), which is not used here.
+
 ## Facts
 
 - **Inputs:** 15 float32 variables named `{u,v,q,t,z}_{850,700,500}`: wind (m s⁻¹), specific humidity (kg/kg, units "1"), temperature (K), geopotential height (m). **No missing values** in any period, including the 850 hPa fields.

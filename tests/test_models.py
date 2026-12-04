@@ -65,9 +65,9 @@ class FixedParams(nn.Module):
 def test_deepesd_shapes_and_params():
     """Check DeepESD's output shape and that it has about 4.2 million weights.
 
-    The count shows that this is the benchmark's reference network and not a
-    larger or smaller one by mistake. Almost all of the weights are in the dense
-    layer: 256 inputs x 16,384 outputs.
+    The count shows that this is the network of the benchmark repository's
+    training example and not a larger or smaller one by mistake. Almost all of
+    the weights are in the dense layer: 256 inputs x 16,384 outputs.
     """
     # The network at its default size: 15 input variables, 16 x 16 to 128 x 128.
     model = DeepESD()
@@ -145,7 +145,7 @@ def test_build_model_by_name():
     rebuilding the same network from that name, so an unknown name must fail
     loudly and not give some default network.
     """
-    # The known names give the reference network and the U-Net.
+    # The known names give DeepESD and the U-Net.
     assert isinstance(build_model("deepesd"), DeepESD)
     assert isinstance(build_model("unet"), UNet)
 
