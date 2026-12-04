@@ -434,6 +434,21 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--lr", type=float, default=None, help="default: the model's usual value")
+
+    # The two limits on how long training runs. Their defaults are read from
+    # `TrainConfig`, so that the numbers are written down in one place only.
+    parser.add_argument(
+        "--max-epochs",
+        type=int,
+        default=TrainConfig.max_epochs,
+        help="the most passes through the fitting days",
+    )
+    parser.add_argument(
+        "--patience",
+        type=int,
+        default=TrainConfig.patience,
+        help="stop after this many epochs in a row without a new lowest early-stopping loss",
+    )
     parser.add_argument(
         "--data-dir", type=Path, default=Path.home() / "data/cordex-ml-bench/NZ_domain"
     )
@@ -454,7 +469,15 @@ def main() -> None:
     # The settings of this run. The learning rate is the one given on the
     # command line, or else the network's usual one.
     lr = args.lr if args.lr is not None else DEFAULT_LR[args.model]
-    cfg = TrainConfig(model=args.model, kind=args.kind, lr=lr, seed=args.seed, device=args.device)
+    cfg = TrainConfig(
+        model=args.model,
+        kind=args.kind,
+        lr=lr,
+        max_epochs=args.max_epochs,
+        patience=args.patience,
+        seed=args.seed,
+        device=args.device,
+    )
 
     # Train, timing the whole run.
     started = time.perf_counter()
