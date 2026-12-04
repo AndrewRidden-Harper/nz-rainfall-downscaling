@@ -517,6 +517,7 @@ def settings_tables(results: dict) -> list[str]:
             "",
             f"{shared} of the {len(runs)} runs shared the card with other runs training at the",
             "same time, which lengthens their times. The number of epochs is not affected.",
+            "The time of one epoch of a run on its own is in `docs/timing.md`.",
         ]
 
     lines += [
