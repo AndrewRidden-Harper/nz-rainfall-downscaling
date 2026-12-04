@@ -77,6 +77,11 @@ The split is by whole years, not random days, because neighbouring days are corr
 ## Evaluation on 1981 to 2000
 
 - **Benchmark diagnostics** (MIT, `evaluation/diagnostics.py` at commit `950e749`) on each model's single-value prediction: daily RMSE, bias of mean rainfall, SDII, Rx1day, RALSD, and Wasserstein distance.
+  - `evaluation/indices.py` is copied as well, because SDII and Rx1day are defined there. Both files are kept unchanged.
+  - RMSE is computed over the days at each cell and then averaged over the cells, as in the benchmark's examples. Each bias is reported with its sign and as the mean of its absolute values (the benchmark's summary).
+  - The Wasserstein distance is computed by sorting, which gives the same number as the benchmark's function (a test checks this) with much less memory: the benchmark's function needed 22 GB for a period of 20 years.
+  - RALSD is reported for the whole domain only, because a power spectrum needs a full rectangle of cells.
+- **Scored once:** `scripts/evaluate.py` scores the early-stopping years by default and refuses a test period unless `--final` is given.
 - **CRPS** for climatology and the distribution model, and the CRPS skill score of the model against climatology. CRPS of single-value predictions equals their mean absolute error, so all models share one scale. For the distribution model, CRPS is estimated from random draws, in chunks on the card.
 - Scores are computed against the true rainfall, including days under 1 mm.
 - All cells are used in training. Every headline score is reported twice: over the whole 128 × 128 domain (comparable with the benchmark, whose scores include the sea) and over land only (terrain above 0).

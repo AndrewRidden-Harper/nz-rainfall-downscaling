@@ -1,0 +1,500 @@
+"""Tests of the evaluation code: predicting a period and scoring the predictions.
+
+Most tests use a made-up two-year period on an 8 x 8 grid, and predictions whose
+right scores can be worked out by hand: a perfect forecast, the truth plus a
+constant, or the truth plus a constant over land only.
+"""
+
+import numpy as np
+import pytest
+import torch
+import xarray as xr
+from torch import nn
+
+from nzrain.benchmark import diagnostics
+from nzrain.climatology import fit_climatology
+from nzrain.data import Period, load_period, load_training_split
+from nzrain.evaluate import (
+    climatology_crps,
+    load_evaluation_period,
+    predict_period,
+    score_crps,
+    score_point,
+)
+from nzrain.losses import bg_mean
+from nzrain.models import predict_rain
+from nzrain.scores import bootstrap_years, crps_ensemble
+
+from .conftest import days
+
+# The "land" of the made-up grid: the 3 left-hand columns, so 24 of the 64 cells.
+LAND = torch.zeros(8, 8, dtype=torch.bool)
+LAND[:, :3] = True
+
+# The names of the scores that `score_point` reports for both areas.
+POINT_SCORES = [
+    "mae",
+    "rmse",
+    "bias_mean",
+    "abs_bias_mean",
+    "bias_sdii",
+    "abs_bias_sdii",
+    "bias_rx1day",
+    "abs_bias_rx1day",
+    "wasserstein",
+]
+
+
+def toy_period(first_year: int = 1979, last_year: int = 1980, n_nan: int = 0, seed: int = 0):
+    """Make a short period of random inputs and rainfall on an 8 x 8 grid.
+
+    Parameters
+    ----------
+    first_year : int, default 1979
+        First year of the period.
+    last_year : int, default 1980
+        Last year of the period.
+    n_nan : int, default 0
+        How many days, counted from the start, to flag as having a missing
+        input value.
+    seed : int, default 0
+        Seed for the random numbers.
+
+    Returns
+    -------
+    Period
+        T days (365 per year) with inputs of shape (T, 15, 4, 4) and rainfall of
+        shape (T, 8, 8).
+    """
+    # The dates, in the benchmark's calendar (no 29 February).
+    time = np.array(days(first_year, last_year))
+
+    # A random number generator started from the seed.
+    rng = np.random.default_rng(seed)
+
+    # Rainfall drawn from a gamma distribution: mostly small, sometimes large,
+    # like real daily rain. About half of the values are above 1 mm.
+    y = torch.from_numpy(rng.gamma(0.5, 6.0, size=(len(time), 8, 8)).astype(np.float32))
+
+    # Inputs: plain random numbers, as if already scaled.
+    x = torch.from_numpy(rng.normal(size=(len(time), 15, 4, 4)).astype(np.float32))
+
+    # Flag the first `n_nan` days as days with a missing input.
+    nan_days = np.zeros(len(time), dtype=bool)
+    nan_days[:n_nan] = True
+
+    return Period(
+        x=x,
+        y=y,
+        time=time,
+        years=np.array([t.year for t in time]),
+        months=np.array([t.month for t in time]),
+        nan_days=nan_days,
+    )
+
+
+class MeanOfInputs(nn.Module):
+    """Stand in for a network: every cell's output is the mean of the day's inputs.
+
+    The output differs from day to day, so a test can tell whether days were
+    mixed up, and about half of the outputs are negative.
+
+    Parameters
+    ----------
+    n_out : int
+        Number of output channels: 1 for a single-value network, 3 for a
+        distribution network.
+    """
+
+    def __init__(self, n_out: int):
+        super().__init__()
+        self.n_out = n_out
+
+    def forward(self, x, terrain=None, terrain64=None):
+        """Return the mean of each day's inputs, repeated over an 8 x 8 grid.
+
+        Parameters
+        ----------
+        x : torch.Tensor, shape (B, 15, 4, 4)
+            Inputs for B days.
+        terrain : None
+            Ignored. Present because every network is called with it.
+        terrain64 : None
+            Ignored, likewise.
+
+        Returns
+        -------
+        torch.Tensor, shape (B, n_out, 8, 8)
+            For one channel, the day's mean input in every cell. For three
+            channels, valid Bernoulli-gamma parameters made from that mean: a
+            probability between 0 and 1, and a shape and a scale above 0.
+        """
+        # One number per day: the mean over the variables and the coarse grid.
+        m = x.mean(dim=(1, 2, 3))
+
+        if self.n_out == 1:
+            # One channel holding that number.
+            out = m[:, None]
+        else:
+            # Three channels: a probability (sigmoid keeps it between 0 and 1),
+            # a shape and a scale (both at least 1).
+            out = torch.stack([torch.sigmoid(m), 1 + m**2, 2 + m**2], dim=1)
+
+        # Add the two grid axes and repeat the values over the 8 x 8 grid.
+        return out[:, :, None, None].expand(-1, -1, 8, 8)
+
+
+def test_predict_period_joins_batches_in_day_order():
+    """Check that predicting in batches gives the same maps, in the same order.
+
+    A period is predicted a few hundred days at a time to limit memory use. The
+    result must be exactly what one pass over all the days would give, or every
+    score would compare a prediction with the wrong day's rainfall.
+    """
+    period = toy_period()
+    model = MeanOfInputs(n_out=1)
+
+    # Predict in batches of 100 days. 730 days is not a multiple of 100, so the
+    # last batch is a short one.
+    rain, params = predict_period(model, "mse", period, None, None, batch=100)
+
+    # One map per day, and no distribution parameters from a single-value network.
+    assert rain.shape == (730, 8, 8)
+    assert params is None
+
+    # The same as predicting all the days in one go.
+    assert torch.equal(rain, predict_rain(model, "mse", period.x, None, None))
+
+    # Rainfall is never negative, although half of the stub's outputs are.
+    assert (rain >= 0).all()
+
+
+def test_predict_period_returns_distribution_parameters():
+    """Check that a distribution network's parameters come back with its rainfall.
+
+    The parameters are needed later to draw random samples for the CRPS. The
+    rainfall is the mean of each predicted distribution.
+    """
+    period = toy_period()
+    model = MeanOfInputs(n_out=3)
+
+    rain, params = predict_period(model, "bg", period, None, None, batch=100)
+
+    # The parameters: three numbers for every day and cell, exactly as the
+    # network gives them for all the days at once.
+    assert params is not None
+    assert params.shape == (730, 3, 8, 8)
+    assert torch.equal(params, model(period.x))
+
+    # The rainfall is the mean of the distribution those parameters describe.
+    assert torch.allclose(rain, bg_mean(params))
+
+
+def test_perfect_forecast_scores_zero():
+    """Check that a forecast equal to the truth has zero error in every score.
+
+    If a perfect forecast did not score zero, the scoring itself would be
+    adding error, and no model's score could be trusted.
+    """
+    period = toy_period()
+
+    # Score the truth against itself.
+    scores = score_point(period.y, period.y, period, LAND)
+
+    # Every error and every bias is zero, over the whole grid and over land.
+    for area in ("domain", "land"):
+        for name in POINT_SCORES:
+            assert scores[area][name] == pytest.approx(0.0, abs=1e-6), (area, name)
+
+    # The spectra of two identical datasets are identical too. This score exists
+    # for the whole grid only.
+    assert scores["domain"]["ralsd"] == pytest.approx(0.0, abs=1e-6)
+    assert "ralsd" not in scores["land"]
+
+    # The CRPS of a single-value forecast is its absolute error, here zero
+    # everywhere. Climatology's CRPS is needed for the skill score.
+    clim = fit_climatology(period.y, period.months)
+    crps = score_crps(torch.zeros_like(period.y), climatology_crps(clim, period), period, LAND)
+
+    # CRPS zero, and so a skill of exactly 1: all of climatology's error removed.
+    for area in ("domain", "land"):
+        assert crps[area]["crps"] == 0.0
+        assert crps[area]["skill"] == 1.0
+
+
+def test_constant_offset_gives_known_scores():
+    """Check the scores of a forecast that is 2 mm too wet everywhere, every day.
+
+    Every measure of error is then exactly 2 mm, which checks the units and that
+    each score measures what its name says.
+    """
+    period = toy_period()
+
+    # The truth plus 2 mm in every cell on every day.
+    scores = score_point(period.y + 2.0, period.y, period, LAND)
+
+    for area in ("domain", "land"):
+        s = scores[area]
+
+        # The typical error, by either measure, is the offset.
+        assert s["mae"] == pytest.approx(2.0, abs=1e-4)
+        assert s["rmse"] == pytest.approx(2.0, abs=1e-4)
+
+        # The mean rainfall is 2 mm too high. The sign says "too wet".
+        assert s["bias_mean"] == pytest.approx(2.0, abs=1e-4)
+        assert s["abs_bias_mean"] == pytest.approx(2.0, abs=1e-4)
+
+        # Each year's wettest day is 2 mm too wet as well.
+        assert s["bias_rx1day"] == pytest.approx(2.0, abs=1e-4)
+
+        # Shifting a whole distribution by 2 mm moves it a distance of 2 mm.
+        assert s["wasserstein"] == pytest.approx(2.0, abs=1e-4)
+
+
+def test_land_scores_use_only_land_cells():
+    """Check that the land scores and the whole-grid scores differ as they should.
+
+    The forecast is 2 mm too wet over land and perfect over the sea. Over land
+    the error is 2 mm. Over the whole grid it is diluted by the 40 perfect sea
+    cells: 2 mm x 24 / 64 = 0.75 mm. The same holds for the distance between the
+    two distributions of values: over land every value has moved by 2 mm, and
+    over the whole grid only 24 in every 64 values have.
+    """
+    period = toy_period()
+
+    # Add 2 mm in the land cells only. `LAND` is turned into 0s and 1s, and its
+    # (8, 8) shape is applied to every day ("broadcasting").
+    pred = period.y + 2.0 * LAND.float()
+
+    scores = score_point(pred, period.y, period, LAND)
+
+    for name in ("mae", "rmse", "bias_mean", "wasserstein"):
+        # Over land, the full 2 mm.
+        assert scores["land"][name] == pytest.approx(2.0, abs=1e-4), name
+
+        # Over the whole grid, the diluted 0.75 mm.
+        assert scores["domain"][name] == pytest.approx(0.75, abs=1e-4), name
+
+
+def test_wasserstein_matches_the_benchmark_function():
+    """Check that the Wasserstein distance here equals the benchmark's own.
+
+    This project computes the distance by sorting, because the benchmark's
+    function needs too much memory on 20 years of maps. The two must give the
+    same number, or the score could not be compared with the benchmark's.
+    """
+    period = toy_period()
+
+    # A forecast with a different error in every cell and day.
+    pred = toy_period(seed=1).y
+
+    scores = score_point(pred, period.y, period, LAND)
+
+    # The benchmark's function takes xarray Datasets with a variable named "pr".
+    # First the whole grid: every value of the truth and of the forecast.
+    x0 = xr.Dataset({"pr": (("time", "lat", "lon"), period.y.numpy())})
+    x1 = xr.Dataset({"pr": (("time", "lat", "lon"), pred.numpy())})
+    expected = diagnostics.wasserstein_distance(x0, x1, var="pr")
+    assert scores["domain"]["wasserstein"] == pytest.approx(expected, rel=1e-5)
+
+    # Then the land cells only: `[:, LAND]` lists each day's land cells along
+    # one axis, here called "cell".
+    x0 = xr.Dataset({"pr": (("time", "cell"), period.y[:, LAND].numpy())})
+    x1 = xr.Dataset({"pr": (("time", "cell"), pred[:, LAND].numpy())})
+    expected = diagnostics.wasserstein_distance(x0, x1, var="pr")
+    assert scores["land"]["wasserstein"] == pytest.approx(expected, rel=1e-5)
+
+    # The two areas differ, so the comparison above is not passing by accident.
+    assert scores["land"]["wasserstein"] != pytest.approx(scores["domain"]["wasserstein"])
+
+
+def test_days_with_missing_inputs_are_left_out():
+    """Check that days flagged for missing inputs do not count towards any score.
+
+    The benchmark leaves such days out. Here the forecast is perfect except on
+    the 5 flagged days, where it is wrong by 1,000 mm. If those days were
+    scored, no score could be zero.
+    """
+    # The first 5 days are flagged.
+    period = toy_period(n_nan=5)
+
+    # A perfect forecast, ruined on exactly the flagged days.
+    pred = period.y.clone()
+    pred[:5] += 1000.0
+
+    scores = score_point(pred, period.y, period, LAND)
+
+    # 730 - 5 days were scored, and the errors are all zero.
+    assert scores["n_days"] == 725
+    for area in ("domain", "land"):
+        assert scores[area]["mae"] == pytest.approx(0.0, abs=1e-6)
+        assert scores[area]["rmse"] == pytest.approx(0.0, abs=1e-6)
+
+    # The values kept for each day cover the scored days only, and their years
+    # line up with them: 360 days of 1979 and 365 of 1980.
+    per_day = scores["per_day"]
+    assert len(per_day["years"]) == 725
+    assert len(per_day["domain"]["abs_error"]) == 725
+    assert int((per_day["years"] == 1979).sum()) == 360
+
+    # The same holds for the CRPS: a huge CRPS on the flagged days is ignored.
+    field = torch.zeros_like(period.y)
+    field[:5] = 1000.0
+    crps = score_crps(field, torch.ones_like(period.y), period, LAND)
+    assert crps["domain"]["crps"] == 0.0
+    assert len(crps["per_day"]["land"]["crps"]) == 725
+
+
+def test_per_day_values_average_to_the_scores():
+    """Check that the values kept for each day reproduce the overall scores.
+
+    The bootstrap by year recomputes a score from these daily values for many
+    resampled sets of years. That is only right if their plain average is the
+    score itself.
+    """
+    period = toy_period()
+
+    # A forecast with a different error in every cell and day: the truth of a
+    # second made-up period.
+    pred = toy_period(seed=1).y
+
+    scores = score_point(pred, period.y, period, LAND)
+    per_day = scores["per_day"]
+
+    for area in ("domain", "land"):
+        # The mean over days of each day's mean absolute error is the MAE.
+        assert per_day[area]["abs_error"].mean().item() == pytest.approx(
+            scores[area]["mae"], rel=1e-5
+        )
+
+        # The mean over days of each day's mean error is the bias of the mean.
+        assert per_day[area]["error"].mean().item() == pytest.approx(
+            scores[area]["bias_mean"], abs=1e-5
+        )
+
+        # Squared errors are kept too, and are never negative.
+        assert (per_day[area]["sq_error"] >= 0).all()
+
+    # The daily values and their years go straight into the bootstrap, which
+    # gives one mean score per resampled set of years. Those means scatter
+    # around the score itself.
+    boot = bootstrap_years(per_day["land"]["abs_error"], per_day["years"], n_boot=200, seed=0)
+    assert boot.shape == (200,)
+    assert boot.mean().item() == pytest.approx(scores["land"]["mae"], rel=0.05)
+
+
+def test_single_value_crps_equals_mae():
+    """Check that scoring absolute errors as CRPS gives the mean absolute error.
+
+    The CRPS of a forecast with one value is its absolute error. This is what
+    puts single-value models and distribution models on one scale.
+    """
+    period = toy_period()
+    pred = toy_period(seed=1).y
+
+    # The CRPS field of a single-value forecast: its absolute error in every
+    # cell on every day.
+    field = (pred - period.y).abs()
+
+    crps = score_crps(field, torch.ones_like(period.y), period, LAND)
+    scores = score_point(pred, period.y, period, LAND)
+
+    for area in ("domain", "land"):
+        assert crps[area]["crps"] == pytest.approx(scores[area]["mae"], rel=1e-5)
+
+
+def test_climatology_scored_against_itself_has_zero_skill():
+    """Check that climatology has a skill of exactly 0 against itself.
+
+    The skill score is 1 - CRPS / (climatology's CRPS). Zero is its reference
+    point: a model with skill 0 is no better than quoting the usual rain.
+    """
+    # Fit climatology on three earlier years, and score it on two later ones.
+    fit = toy_period(1961, 1963, seed=1)
+    period = toy_period()
+    clim = fit_climatology(fit.y, fit.months)
+
+    # Climatology's CRPS in every cell on every day.
+    field = climatology_crps(clim, period, chunk=50)
+
+    # Pass it as both the model and the baseline.
+    crps = score_crps(field, field, period, LAND)
+
+    for area in ("domain", "land"):
+        # Its CRPS is above zero (it is not a perfect forecast)...
+        assert crps[area]["crps"] > 0
+
+        # ...it equals the baseline's, and so the skill is exactly 0.
+        assert crps[area]["crps"] == crps[area]["crps_climatology"]
+        assert crps[area]["skill"] == 0.0
+
+
+def test_skill_is_the_share_of_climatology_error_removed():
+    """Check the skill score for a model with half, and with twice, the baseline's CRPS.
+
+    Half the CRPS is a skill of 0.5. Twice the CRPS is a skill of -1: negative
+    skill means worse than climatology.
+    """
+    period = toy_period()
+
+    # A made-up baseline CRPS that differs from cell to cell and day to day.
+    baseline = toy_period(seed=1).y + 1.0
+
+    # A model with half the baseline's CRPS everywhere, and one with twice it.
+    better = score_crps(0.5 * baseline, baseline, period, LAND)
+    worse = score_crps(2.0 * baseline, baseline, period, LAND)
+
+    for area in ("domain", "land"):
+        assert better[area]["skill"] == pytest.approx(0.5, abs=1e-6)
+        assert worse[area]["skill"] == pytest.approx(-1.0, abs=1e-6)
+
+
+def test_climatology_crps_in_chunks_matches_all_at_once():
+    """Check that scoring climatology a few days at a time changes nothing.
+
+    On the benchmark data the ensemble for a whole period would not fit in
+    memory, so it is built and scored in chunks of days. Here the data is small
+    enough to compare with doing it in one go.
+    """
+    fit = toy_period(1961, 1963, seed=1)
+    period = toy_period()
+    clim = fit_climatology(fit.y, fit.months)
+
+    # In chunks of 7 days: 730 is not a multiple of 7, so the last chunk is short.
+    chunked = climatology_crps(clim, period, chunk=7)
+
+    # All at once: every day's ensemble of past days from its month, (M, T, H, W).
+    direct = crps_ensemble(period.y, clim.ensemble(period.months))
+
+    assert chunked.shape == (730, 8, 8)
+    assert torch.allclose(chunked, direct)
+
+
+def test_load_evaluation_period_scales_with_fitting_statistics(tiny_data_dir):
+    """Check that each period comes back scaled by the fitting years' statistics.
+
+    The test years must be prepared exactly as the fitting years were, using
+    numbers measured on the fitting years only. Climatology, likewise, must be
+    built from the fitting years only.
+    """
+    # What the training code loads: the split, and the scaler fitted on 1961 to 1978.
+    fit, val, scaler = load_training_split(tiny_data_dir)
+
+    # The early-stopping years are the same days, scaled the same way.
+    period, clim = load_evaluation_period(tiny_data_dir, "val")
+    assert set(period.years) == {1979, 1980}
+    assert torch.equal(period.x, val.x)
+
+    # Climatology holds the fitting years' days and no others: 18 years x 31
+    # days of July, and the very same rainfall fields.
+    assert clim.members[7].shape[0] == 18 * 31
+    assert torch.equal(clim.members[7], fit.y[torch.from_numpy(fit.months == 7)])
+
+    # The test years: read without scaling, then scaled with the same scaler.
+    period, _ = load_evaluation_period(tiny_data_dir, "test_hist")
+    raw = load_period(tiny_data_dir, "test_hist")
+    assert set(period.years) == {1981, 1982}
+    assert torch.equal(period.x, scaler.transform(raw.x))
+
+    # The rainfall is never scaled.
+    assert torch.equal(period.y, raw.y)

@@ -5,7 +5,8 @@ Each run gets a folder, ``runs/<name>/``, holding small text files:
 - ``config.json``: the settings, the random seed, the Git commit of the code
   and the PyTorch version;
 - ``history.csv``: the training curve, one row per epoch;
-- ``scores.json``: the scores on the test years, once the run has been scored.
+- ``scores.json``: the run's scores, with one entry for each period it has
+  been scored on.
 
 These files are committed to Git. The network's weights are saved next to them
 in a ``checkpoints`` folder that Git ignores, because they are too large.
@@ -114,3 +115,36 @@ def save_run(
     # Write the scores, if there are any.
     if scores is not None:
         (run_dir / "scores.json").write_text(json.dumps(scores, indent=2) + "\n")
+
+
+def save_scores(run_dir: Path, period: str, scores: dict) -> None:
+    """Add one period's scores to a run's scores file.
+
+    Training and scoring are separate steps, and a run can be scored on more
+    than one period. So the scores file holds one entry per period, and adding
+    an entry leaves the other entries, and the run's other files, as they are.
+
+    Parameters
+    ----------
+    run_dir : pathlib.Path
+        The run's folder, for example ``runs/deepesd-mse-seed0``. It is created
+        if it does not exist.
+    period : str
+        The name of the scored period, such as ``"val"`` or ``"test_hist"``. It
+        becomes the entry's key. An entry already under that key is replaced.
+    scores : dict
+        The period's scores: names mapped to numbers, text or further dicts of
+        the same, which is what JSON can hold.
+    """
+    # Create the folder, and any folders above it that are missing.
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    # The scores file. Read the entries already in it, or start with none.
+    path = run_dir / "scores.json"
+    all_scores = json.loads(path.read_text()) if path.exists() else {}
+
+    # Add this period's entry, or replace the one already there.
+    all_scores[period] = scores
+
+    # Write every entry back.
+    path.write_text(json.dumps(all_scores, indent=2) + "\n")

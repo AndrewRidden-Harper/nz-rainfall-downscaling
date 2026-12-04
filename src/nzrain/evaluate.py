@@ -1,0 +1,588 @@
+"""Evaluate a model: predict a whole period, then score the predictions.
+
+Every score is reported twice: over the whole 128 x 128 grid ("domain"), which
+is mostly sea and is what the benchmark reports, and over the land cells only
+("land").
+
+Two groups of scores are computed:
+
+- Point scores compare one predicted value per cell and day with the rainfall
+  that fell. Most of them are the benchmark's own diagnostics, called from the
+  copy of the benchmark's code in ``nzrain.benchmark``.
+- The CRPS compares a predicted distribution with the rainfall that fell, and
+  the CRPS skill score compares a model's CRPS with climatology's.
+
+Days on which an input value is missing are left out of every score, as the
+benchmark does.
+"""
+
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+from typing import Literal
+
+import numpy as np
+import torch
+import xarray as xr
+from torch import nn
+
+from nzrain.benchmark import diagnostics, indices
+from nzrain.climatology import Climatology, fit_climatology
+from nzrain.data import Period, load_period, load_training_split
+from nzrain.models import predict_rain
+from nzrain.scores import area_mean, crps_ensemble_chunked
+
+# The periods that can be scored. "val" is the early-stopping years, 1979 to
+# 1980. The other two are the test periods, with the names used in `data.FILES`.
+PERIODS = ("val", "test_hist", "test_future")
+
+
+def load_evaluation_period(
+    data_dir: Path, which: Literal["val", "test_hist", "test_future"]
+) -> tuple[Period, Climatology]:
+    """Load a period to score, prepared exactly as the training data was.
+
+    Parameters
+    ----------
+    data_dir : pathlib.Path
+        The unpacked ``NZ_domain`` folder.
+    which : {"val", "test_hist", "test_future"}
+        The period: the early-stopping years (1979 to 1980), the test years
+        (1981 to 2000) or the warmer climate (2080 to 2099).
+
+    Returns
+    -------
+    period : Period
+        The period's days, on the processor, with inputs scaled by the fitting
+        years' statistics.
+    clim : Climatology
+        The climatology baseline, built from the fitting years' rainfall.
+
+    Notes
+    -----
+    Nothing here is measured on the period being scored. The scaling statistics
+    and the climatology both come from the fitting years (1961 to 1978) only,
+    so no information about the scored days can leak into a prediction.
+    """
+    # The fitting and early-stopping years, already scaled, and the scaler that
+    # holds the fitting years' means and standard deviations.
+    fit, val, scaler = load_training_split(data_dir)
+
+    # Climatology: the fitting years' rainfall, grouped by calendar month.
+    clim = fit_climatology(fit.y, fit.months)
+
+    # The early-stopping years are already loaded and scaled.
+    if which == "val":
+        return val, clim
+
+    # A test period: read it from its own file, then scale its inputs with the
+    # same scaler. `replace` copies the period, swapping in the scaled inputs.
+    period = load_period(data_dir, which)
+    return replace(period, x=scaler.transform(period.x)), clim
+
+
+def years_label(period: Period) -> str:
+    """Name a period by its first and last year, for use in file names.
+
+    Parameters
+    ----------
+    period : Period
+        Any period.
+
+    Returns
+    -------
+    str
+        For example ``"1981_2000"``.
+    """
+    return f"{period.years.min()}_{period.years.max()}"
+
+
+def predict_period(
+    model: nn.Module,
+    kind: Literal["mse", "bg"],
+    period: Period,
+    terrain: torch.Tensor | None,
+    terrain64: torch.Tensor | None,
+    batch: int = 256,
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    """Predict the rainfall of every day in a period.
+
+    Parameters
+    ----------
+    model : torch.nn.Module
+        A trained network.
+    kind : {"mse", "bg"}
+        What the network outputs: one map (``"mse"``) or the three parameters
+        of a Bernoulli-gamma distribution (``"bg"``).
+    period : Period
+        The days to predict, with scaled inputs, on the same device as the
+        network.
+    terrain : torch.Tensor or None
+        Terrain height, shape (1, 128, 128), for networks that use it.
+    terrain64 : torch.Tensor or None
+        Terrain height at half resolution, shape (1, 64, 64), likewise.
+    batch : int, default 256
+        Days to predict at a time. It only limits memory use.
+
+    Returns
+    -------
+    rain : torch.Tensor, shape (T, 128, 128)
+        Predicted rainfall in mm/day for each of the T days, in the period's
+        order. Never negative. For ``"bg"`` it is the mean of each predicted
+        distribution.
+    params : torch.Tensor of shape (T, 3, 128, 128), or None
+        For ``"bg"``, the predicted distribution parameters (wet-day
+        probability, gamma shape, gamma scale), which are needed to draw random
+        samples. ``None`` for ``"mse"``.
+    """
+    # Remember the network's mode, then switch to evaluation mode (see
+    # `models.predict_rain`, which explains both this and `no_grad`).
+    was_training = model.training
+    model.eval()
+
+    # The results of each batch, collected in order.
+    rain_parts: list[torch.Tensor] = []
+    param_parts: list[torch.Tensor] = []
+
+    # No gradients are needed to predict, only to train.
+    with torch.no_grad():
+        # Go through the days in order, a block at a time.
+        for start in range(0, len(period.x), batch):
+            # This block's inputs. The last block may be shorter.
+            x = period.x[start : start + batch]
+
+            # The block's rainfall maps, (B, H, W).
+            rain_parts.append(predict_rain(model, kind, x, terrain, terrain64))
+
+            # For a distribution network, also keep its output as it is. This
+            # runs the network a second time, which costs a fraction of a second
+            # and keeps one place, `predict_rain`, in charge of what "rainfall" means.
+            if kind == "bg":
+                param_parts.append(model(x, terrain, terrain64))
+
+    # Put the network back in the mode it was in.
+    model.train(was_training)
+
+    # Join the blocks along the day axis, in the order they were made.
+    rain = torch.cat(rain_parts)
+    params = torch.cat(param_parts) if kind == "bg" else None
+
+    return rain, params
+
+
+def _as_dataset(values: np.ndarray, time: np.ndarray) -> xr.Dataset:
+    """Wrap an array of daily rainfall in the form the benchmark's code expects.
+
+    The benchmark's functions take an xarray Dataset: an array with named axes
+    and dates along the time axis, like the contents of a netCDF file.
+
+    Parameters
+    ----------
+    values : numpy.ndarray, shape (T, H, W)
+        Rainfall in mm/day: T days of maps.
+    time : numpy.ndarray of cftime dates, shape (T,)
+        The date of each day.
+
+    Returns
+    -------
+    xarray.Dataset
+        One variable named ``"pr"`` (the benchmark's name for precipitation),
+        with the axes ``time``, ``lat`` and ``lon``.
+    """
+    return xr.Dataset({"pr": (("time", "lat", "lon"), values)}, coords={"time": time})
+
+
+def _area_summary(field: np.ndarray, land: np.ndarray | None) -> float:
+    """Average a map of per-cell values over the whole grid or over land.
+
+    Parameters
+    ----------
+    field : numpy.ndarray, shape (H, W)
+        One value per grid cell. Cells without a value hold NaN.
+    land : numpy.ndarray of bool, shape (H, W), or None
+        The land cells, to average over land. ``None`` uses every cell.
+
+    Returns
+    -------
+    float
+        The mean over the chosen cells, skipping cells that hold NaN.
+    """
+    # Keep the chosen cells: all of them, or the land cells only.
+    chosen = field if land is None else field[land]
+
+    # `nanmean` is a mean that skips NaN. A cell holds NaN when a score cannot
+    # be computed there: the wet-day intensity where a dataset has no wet day.
+    return float(np.nanmean(chosen))
+
+
+def _bias_map(x0: xr.Dataset, x1: xr.Dataset, index_fn: Callable[..., xr.Dataset]) -> np.ndarray:
+    """Compute the bias of an index at every cell, with the benchmark's code.
+
+    An index is one number that describes a cell's rainfall over the whole
+    period, such as its mean. The bias is the index of the prediction minus the
+    index of the truth.
+
+    Parameters
+    ----------
+    x0 : xarray.Dataset
+        The truth, from `_as_dataset`.
+    x1 : xarray.Dataset
+        The prediction, likewise.
+    index_fn : callable
+        One of the functions in ``nzrain.benchmark.indices``.
+
+    Returns
+    -------
+    numpy.ndarray, shape (H, W)
+        The bias at each cell. Positive means the prediction's index is too
+        high. NaN where the index cannot be computed for one of the datasets.
+    """
+    # `bias_index` computes the index for the truth and for the prediction and
+    # subtracts. The note to the type checker is needed because the benchmark's
+    # type hints say that index functions return a DataArray, while they return
+    # a Dataset.
+    bias = diagnostics.bias_index(x0, x1, index_fn=index_fn, var="pr")  # ty: ignore[invalid-argument-type]
+
+    # Take the rainfall variable out of the Dataset as a plain array.
+    return bias["pr"].values
+
+
+def _wasserstein(pred: torch.Tensor, truth: torch.Tensor) -> float:
+    """Compute the Wasserstein distance between predicted and true values.
+
+    All the values of each tensor are pooled, whatever day or cell they belong
+    to, and the two resulting distributions are compared. The distance is the
+    average amount by which the predicted values would have to be moved to give
+    them the distribution of the true values.
+
+    Parameters
+    ----------
+    pred : torch.Tensor, any shape
+        Predicted rainfall in mm/day.
+    truth : torch.Tensor, same shape
+        The rainfall that fell.
+
+    Returns
+    -------
+    float
+        The distance in mm/day. 0 means that both hold the same values equally
+        often, wherever and whenever they occur.
+
+    Notes
+    -----
+    When both sets hold the same number of values, the distance has a simple
+    form. Sort each set from smallest to largest and pair the values by rank:
+    the smallest with the smallest, the next with the next, and so on. The
+    distance is the mean absolute difference between the paired values.
+
+    The benchmark's ``wasserstein_distance`` function gives the same number,
+    and a test checks that the two agree. It is not used here because of its
+    memory use. Scoring a period the size of 20 years of 128 x 128 maps with it
+    peaked at 22 GB of memory, on a machine that has 23 GB, and took 78 s. With
+    the version here, the same scoring peaks at 9 GB and takes 10 s.
+    """
+    # Line each tensor's values up in one long row and sort them, smallest first.
+    pred_sorted = torch.sort(pred.flatten()).values
+    truth_sorted = torch.sort(truth.flatten()).values
+
+    # The mean absolute difference between values of equal rank, added up in
+    # 64-bit to avoid rounding error.
+    return (pred_sorted - truth_sorted).abs().mean(dtype=torch.float64).item()
+
+
+def score_point(
+    pred: torch.Tensor,
+    truth: torch.Tensor,
+    period: Period,
+    land: torch.Tensor,
+) -> dict:
+    """Score single-value predictions against the rainfall that fell.
+
+    Parameters
+    ----------
+    pred : torch.Tensor, shape (T, H, W)
+        Predicted rainfall in mm/day: one value per day and cell.
+    truth : torch.Tensor, shape (T, H, W)
+        The rainfall that fell, in mm/day.
+    period : Period
+        The period the T days belong to. Its dates are needed for the scores
+        that work year by year, and its ``nan_days`` are left out.
+    land : torch.Tensor of bool, shape (H, W)
+        True for land cells.
+
+    Returns
+    -------
+    dict
+        ``"n_days"``: the number of days scored.
+
+        ``"domain"`` and ``"land"``: the scores over the whole grid and over the
+        land cells, each a dict of numbers (all in mm/day unless noted):
+
+        - ``mae``: mean absolute error over all days and cells.
+        - ``rmse``: root mean square error over the days at each cell, then
+          averaged over the cells.
+        - ``bias_mean`` and ``abs_bias_mean``: the bias (prediction minus truth)
+          of the mean rainfall at each cell, then averaged over the cells, with
+          its sign and as an absolute value.
+        - ``bias_sdii`` and ``abs_bias_sdii``: the same for the wet-day
+          intensity, the mean rainfall of days with at least 1 mm.
+        - ``bias_rx1day`` and ``abs_bias_rx1day``: the same for the yearly
+          maximum, the wettest day of each year, averaged over the years.
+        - ``wasserstein``: the distance between the distribution of all
+          predicted values and that of all true values, whatever day or cell
+          they belong to.
+        - ``ralsd`` (``"domain"`` only, in decibels squared): how different the
+          spatial detail of the predicted maps is from that of the true maps.
+
+        ``"per_day"``: values for the bootstrap by year. ``"years"`` is the
+        year of each scored day, shape (T_scored,). ``"domain"`` and ``"land"``
+        each hold three tensors of that shape, the day's mean over the area of
+        the error (``error``), of its absolute value (``abs_error``) and of its
+        square (``sq_error``).
+
+    Notes
+    -----
+    RMSE, the three biases and RALSD are computed by the benchmark's own
+    functions. The Wasserstein distance is the same quantity as the
+    benchmark's, computed here in a way that needs far less memory (see
+    `_wasserstein`). Four things about these scores are worth knowing:
+
+    - A signed bias averaged over cells can hide errors: too wet in some cells
+      and too dry in others cancel. The benchmark's summary is the mean of the
+      absolute values, which cannot cancel. Both are reported here.
+    - The wet-day intensity counts a day as wet at 1 mm or more. The
+      Bernoulli-gamma loss in this project uses more than 1 mm.
+    - The Wasserstein distance pools all days and cells. A model can score
+      well on it while putting the rain on the wrong days or in the wrong
+      places, as long as it predicts each amount about as often as it occurs.
+    - RALSD compares power spectra, which need a full rectangle of cells, so it
+      is not computed over land. The benchmark's function returns the mean
+      squared difference in decibels, without taking a square root.
+
+    The yearly maximum needs whole years to mean much: on a period of two
+    years it is an average of only two maxima per cell.
+    """
+    # ------------------------------------------------------------- which days
+
+    # The days to score: all but those with a missing input value.
+    keep = ~period.nan_days
+
+    # The same choice as a tensor on the device that holds the predictions, to
+    # pick those days out of them.
+    keep_t = torch.from_numpy(keep).to(pred.device)
+    pred, truth = pred[keep_t], truth[keep_t]
+
+    # The dates and years of the scored days.
+    time, years = period.time[keep], period.years[keep]
+
+    # The land mask on the same device, and as a NumPy array for the map scores.
+    land = land.to(pred.device)
+    land_np = land.cpu().numpy()
+
+    # The two areas: `None` stands for every cell.
+    areas: dict[str, torch.Tensor | None] = {"domain": None, "land": land}
+
+    # ----------------------------------------------- one value per scored day
+
+    # The error in every cell on every day: positive where the prediction is
+    # too wet, negative where it is too dry.
+    error = pred - truth
+
+    # For each area, average the error over its cells: one number per day.
+    # These are kept for the bootstrap, which resamples whole years of days.
+    per_day: dict = {"years": torch.from_numpy(years)}
+    for area, mask in areas.items():
+        per_day[area] = {
+            # The day's mean error: its sign shows too wet or too dry.
+            "error": area_mean(error, mask).cpu(),
+            # The day's mean absolute error.
+            "abs_error": area_mean(error.abs(), mask).cpu(),
+            # The day's mean squared error.
+            "sq_error": area_mean(error.square(), mask).cpu(),
+        }
+
+    # ------------------------------------ the benchmark's scores at each cell
+
+    # The benchmark's code works on xarray Datasets held on the processor.
+    # `x0` is the truth and `x1` the prediction, as in the benchmark's own naming.
+    x0 = _as_dataset(truth.cpu().numpy(), time)
+    x1 = _as_dataset(pred.cpu().numpy(), time)
+
+    # Root mean square error over the days, at each cell: a map, (H, W).
+    rmse_map = diagnostics.rmse(x0, x1, var="pr", dim="time")["pr"].values
+
+    # The bias of three "indices" at each cell: maps, (H, W). An index is one
+    # number that describes a cell's rainfall over the whole period.
+    bias_maps = {
+        # The mean rainfall over all days.
+        "mean": _bias_map(x0, x1, indices.mean),
+        # The wet-day intensity (SDII): the mean rainfall of the days with at
+        # least 1 mm. NaN where either dataset has no such day.
+        "sdii": _bias_map(x0, x1, indices.sdii),
+        # The yearly maximum (Rx1day): the wettest day of each year, averaged
+        # over the years.
+        "rx1day": _bias_map(x0, x1, indices.rx1day),
+    }
+
+    # ------------------------------------------------- the scores, area by area
+
+    scores: dict = {"n_days": int(keep.sum())}
+    for area, mask in areas.items():
+        # The mask for the maps: `None` for the whole grid, or the land cells.
+        mask_np = None if mask is None else land_np
+
+        # Mean absolute error: the average over the days of each day's mean
+        # absolute error. Every day has the same number of cells, so this is
+        # the average over all days and cells. `double` adds the numbers up in
+        # 64-bit to avoid rounding error.
+        s = {"mae": per_day[area]["abs_error"].double().mean().item()}
+
+        # The benchmark's summary of a map: its mean over the cells.
+        s["rmse"] = _area_summary(rmse_map, mask_np)
+
+        # Each bias twice: with its sign, and as an absolute value.
+        for name, bias_map in bias_maps.items():
+            s[f"bias_{name}"] = _area_summary(bias_map, mask_np)
+            s[f"abs_bias_{name}"] = _area_summary(np.abs(bias_map), mask_np)
+
+        # The Wasserstein distance between all predicted values and all true
+        # values in the area. For land, `[:, mask]` picks the land cells out of
+        # each day's map and lists them along one axis.
+        if mask is None:
+            s["wasserstein"] = _wasserstein(pred, truth)
+        else:
+            s["wasserstein"] = _wasserstein(pred[:, mask], truth[:, mask])
+
+        scores[area] = s
+
+    # RALSD, for the whole grid only. `psd` gives each dataset's power spectrum:
+    # how much of the maps' variation is at each spatial scale, from the whole
+    # grid down to two cells, averaged over the days. `ralsd` compares the two
+    # spectra. A prediction that is too smooth has too little power at small scales.
+    psd_truth, psd_pred = diagnostics.psd(x0, x1, var="pr")
+    scores["domain"]["ralsd"] = float(diagnostics.ralsd(psd_truth, psd_pred))
+
+    scores["per_day"] = per_day
+    return scores
+
+
+def climatology_crps(clim: Climatology, period: Period, chunk: int = 20) -> torch.Tensor:
+    """Compute the CRPS of the climatology baseline in every cell on every day.
+
+    Climatology's forecast for a day is a distribution: the rainfall of past
+    days from the same calendar month, each treated as equally likely.
+
+    Parameters
+    ----------
+    clim : Climatology
+        The baseline, built from the fitting years.
+    period : Period
+        The days to score.
+    chunk : int, default 20
+        Days to score at a time. With 504 members, 20 days of 128 x 128 maps
+        take about 0.7 GB, and a few times that while they are sorted.
+
+    Returns
+    -------
+    torch.Tensor, shape (T, H, W)
+        Climatology's CRPS in mm/day, on the device that holds the period's
+        rainfall.
+    """
+    # Copy the climatology's fields to the device that holds the rainfall (the
+    # graphics card, usually), so that the two can be compared there.
+    device = period.y.device
+    clim = Climatology(members={m: v.to(device) for m, v in clim.members.items()})
+
+    def ensemble_for(days: slice) -> torch.Tensor:
+        """Build climatology's ensemble for a run of days.
+
+        Parameters
+        ----------
+        days : slice
+            The positions of the days in the period, such as ``slice(0, 20)``.
+
+        Returns
+        -------
+        torch.Tensor, shape (M, t, H, W)
+            M past days from the calendar month of each of the t days.
+        """
+        return clim.ensemble(period.months[days])
+
+    # Score the period a chunk of days at a time: each chunk's ensemble is
+    # built, scored and thrown away before the next one.
+    return crps_ensemble_chunked(period.y, ensemble_for, len(period.y), chunk)
+
+
+def score_crps(
+    crps: torch.Tensor,
+    crps_climatology: torch.Tensor,
+    period: Period,
+    land: torch.Tensor,
+) -> dict:
+    """Average a model's CRPS and compare it with climatology's.
+
+    Parameters
+    ----------
+    crps : torch.Tensor, shape (T, H, W)
+        The model's CRPS in every cell on every day, in mm/day. For a
+        single-value prediction this is its absolute error. For climatology
+        itself, pass the same tensor as ``crps_climatology``.
+    crps_climatology : torch.Tensor, shape (T, H, W)
+        Climatology's CRPS, from `climatology_crps`.
+    period : Period
+        The period the T days belong to. Its ``nan_days`` are left out.
+    land : torch.Tensor of bool, shape (H, W)
+        True for land cells.
+
+    Returns
+    -------
+    dict
+        ``"n_days"``: the number of days scored.
+
+        ``"domain"`` and ``"land"``: for each area, ``crps`` (the model's mean
+        CRPS, mm/day), ``crps_climatology`` (climatology's) and ``skill``.
+
+        ``"per_day"``: values for the bootstrap by year: ``"years"``, and for
+        each area the day's mean ``crps`` and ``crps_climatology``.
+
+    Notes
+    -----
+    The skill score is the share of climatology's error that the model removes::
+
+        skill = 1 - (model's mean CRPS) / (climatology's mean CRPS)
+
+    1 is a perfect forecast, 0 is no better than climatology, and a negative
+    value is worse than climatology. Both CRPS values are averaged over all
+    days and cells first. Averaging a skill computed day by day would instead
+    let calm days, on which both CRPS values are tiny, dominate the result.
+    """
+    # The days to score, as in `score_point`.
+    keep = ~period.nan_days
+    keep_t = torch.from_numpy(keep).to(crps.device)
+    land = land.to(crps.device)
+
+    out: dict = {"n_days": int(keep.sum())}
+    per_day: dict = {"years": torch.from_numpy(period.years[keep])}
+
+    for area, mask in {"domain": None, "land": land}.items():
+        # Each scored day's mean CRPS over the area, for the model and for
+        # climatology: one number per day.
+        model_days = area_mean(crps[keep_t], mask)
+        clim_days = area_mean(crps_climatology[keep_t], mask)
+
+        # The mean over the days, added up in 64-bit to avoid rounding error.
+        model_mean = model_days.double().mean().item()
+        clim_mean = clim_days.double().mean().item()
+
+        out[area] = {
+            "crps": model_mean,
+            "crps_climatology": clim_mean,
+            # The share of climatology's error that the model removes.
+            "skill": 1.0 - model_mean / clim_mean,
+        }
+
+        # Keep the daily values for the bootstrap.
+        per_day[area] = {"crps": model_days.cpu(), "crps_climatology": clim_days.cpu()}
+
+    out["per_day"] = per_day
+    return out

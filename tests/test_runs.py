@@ -5,7 +5,7 @@ import json
 
 import torch
 
-from nzrain.runs import save_run
+from nzrain.runs import save_run, save_scores
 from nzrain.train import TrainConfig
 
 
@@ -60,3 +60,49 @@ def test_save_run_without_scores_writes_no_scores_file(tmp_path):
     # The settings and the curve are there; the scores file is not.
     assert (tmp_path / "config.json").exists() and (tmp_path / "history.csv").exists()
     assert not (tmp_path / "scores.json").exists()
+
+
+def test_save_scores_adds_a_period_and_keeps_the_rest(tmp_path):
+    """Check that scoring a run on one period leaves its other records untouched.
+
+    A run is trained once and may be scored several times: on the
+    early-stopping years while its settings are being chosen, and on the test
+    years once they are final. Adding scores must not rewrite the record of how
+    the run was trained, or drop the scores of another period.
+    """
+    # A run saved straight after training, without scores.
+    cfg = TrainConfig(model="deepesd", kind="mse", lr=1e-4, device="cpu")
+    history = [{"epoch": 1, "fit_loss": 40.0, "val_loss": 42.0, "seconds": 1.5}]
+    save_run(tmp_path, cfg, history, None)
+
+    # The settings file exactly as training left it.
+    config_before = (tmp_path / "config.json").read_text()
+
+    # Score the run on two periods, one after the other.
+    save_scores(tmp_path, "val", {"domain": {"mae": 2.5}})
+    save_scores(tmp_path, "test_hist", {"domain": {"mae": 2.75}})
+
+    # Both entries are in the scores file.
+    scores = json.loads((tmp_path / "scores.json").read_text())
+    assert scores == {"val": {"domain": {"mae": 2.5}}, "test_hist": {"domain": {"mae": 2.75}}}
+
+    # Scoring a period again replaces that period's entry and no other.
+    save_scores(tmp_path, "val", {"domain": {"mae": 2.25}})
+    scores = json.loads((tmp_path / "scores.json").read_text())
+    assert scores["val"] == {"domain": {"mae": 2.25}}
+    assert scores["test_hist"] == {"domain": {"mae": 2.75}}
+
+    # The record of how the run was trained has not changed.
+    assert (tmp_path / "config.json").read_text() == config_before
+
+
+def test_save_scores_creates_the_folder(tmp_path):
+    """Check that scores can be saved for something that was never trained.
+
+    The climatology baseline has no training run, so its folder does not exist
+    until its scores are saved.
+    """
+    save_scores(tmp_path / "runs" / "climatology", "val", {"land": {"crps": 3.0}})
+
+    scores = json.loads((tmp_path / "runs" / "climatology" / "scores.json").read_text())
+    assert scores == {"val": {"land": {"crps": 3.0}}}
