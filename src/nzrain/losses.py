@@ -38,7 +38,13 @@ def bernoulli_gamma_nll(
 
 
 def bg_mean(params: torch.Tensor, threshold: float = WET_THRESHOLD) -> torch.Tensor:
-    """Expected rainfall [B, H, W]: p * (threshold + alpha * beta)."""
+    """Expected rainfall [B, H, W], used as the model's single-value prediction.
+
+    By the law of total expectation, with dry days predicted as exactly 0:
+        E[R] = P(dry) * E[R | dry] + P(wet) * E[R | wet]
+             = (1 - p) * 0 + p * (threshold + alpha * beta)
+    where alpha * beta is the mean of the gamma (the amount above the threshold).
+    """
     p, alpha, beta = params[:, 0], params[:, 1], params[:, 2]
     return p * (threshold + alpha * beta)
 
