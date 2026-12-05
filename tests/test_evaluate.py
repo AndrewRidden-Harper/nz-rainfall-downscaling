@@ -885,3 +885,44 @@ def test_cost_of_small_amounts_is_what_the_crps_gains_from_them():
     with_zero = crps_ensemble(torch.tensor(0.0), ens)
 
     assert (with_drizzle - with_zero).item() == pytest.approx(0.24, abs=1e-6)
+
+
+def test_year_weights_give_the_heavy_rain_scores_of_the_resampled_period():
+    """Check SDII and Rx1day, too, for a period in which years are counted unevenly.
+
+    The intervals in the results come from periods rebuilt out of yearly maps,
+    with some years counted twice and some left out. SDII (a mean over wet
+    days) and Rx1day (a mean of yearly maxima) are not plain means over days,
+    so this test builds such a period day by day, gives its days new dates,
+    scores it in the ordinary way, and compares.
+    """
+    # Five years, and a resample that uses three of them: 1979 twice, 1981
+    # once, 1983 twice.
+    period = toy_period(1979, 1983, seed=3)
+    pred = noisy_prediction(period, seed=5)
+    scores = score_point(pred, period.y, period, LAND)
+    rebuilt = cell_scores_from_years(scores["per_year"], torch.tensor([[2, 0, 1, 0, 2]]), LAND)
+
+    # The same period by hand. Take the days of the picked years in order, and
+    # date them 2001 to 2005, so that a year counted twice becomes two years
+    # with a yearly maximum each.
+    picked = [1979, 1979, 1981, 1983, 1983]
+    rows = np.concatenate([np.flatnonzero(period.years == year) for year in picked])
+    time = np.array(days(2001, 2005))
+    by_hand = Period(
+        x=period.x[rows],
+        y=period.y[rows],
+        time=time,
+        years=np.array([day.year for day in time]),
+        months=np.array([day.month for day in time]),
+        nan_days=np.zeros(len(time), dtype=bool),
+    )
+    expected = score_point(pred[rows], by_hand.y, by_hand, LAND)
+
+    # Every cell-by-cell score, SDII and Rx1day among them. The same allowance
+    # for rounding as in the test with weights of 1.
+    assert {"bias_sdii", "abs_bias_sdii", "bias_rx1day", "abs_bias_rx1day"} <= set(CELL_SCORES)
+    for area in ("domain", "land"):
+        for name in CELL_SCORES:
+            value = pytest.approx(expected[area][name], rel=1e-5, abs=1e-5)
+            assert rebuilt[area][name].item() == value, (area, name)
