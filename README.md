@@ -186,8 +186,6 @@ This project's own:
 
 ## How I used Claude Code
 
-<!-- This section is Andrew's own statement. -->
-
 I built this project with Claude Code, to learn deep learning by working through a real problem.
 
 - **I set the question and the goals**, in the order they were built, and what was left out ([`docs/design.md`](docs/design.md)).
