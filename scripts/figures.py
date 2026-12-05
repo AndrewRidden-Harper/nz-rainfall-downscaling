@@ -515,8 +515,14 @@ def figure_score_maps(
     # A grid of panels: one column per model, a row of bias maps above a row of
     # RMSE maps. `squeeze=False` keeps `axes` two-dimensional even with one model.
     n = len(predictions)
+    #
+    # The layout leaves half an inch above and below every panel (`h_pad`).
+    # Each panel's two-line title is written above it as plain text, which the
+    # automatic layout does not make room for: with four models the maps are
+    # as tall as their row, and without this space the titles run into the row
+    # above or off the top.
     fig, axes = plt.subplots(
-        2, n, figsize=(3.6 * n + 1.3, 9.4), constrained_layout=True, squeeze=False
+        2, n, figsize=(3.6 * n + 1.3, 9.4), constrained_layout={"h_pad": 0.5}, squeeze=False
     )
 
     # The two rows: (maps, colours, classes, what the row shows, scale label,
