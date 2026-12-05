@@ -2,13 +2,15 @@
 
 import csv
 import json
+import subprocess
+from pathlib import Path
 
 import pytest
 import torch
 
 from nzrain.losses import bg_mean
 from nzrain.models import build_model, predict_rain
-from nzrain.runs import run_name, save_run, save_scores, settings_that_differ
+from nzrain.runs import git_commit, run_name, save_run, save_scores, settings_that_differ
 from nzrain.train import TrainConfig
 
 
@@ -199,3 +201,82 @@ def test_a_distribution_run_is_saved_and_read_back(tmp_path):
     with torch.no_grad():
         params = restored.eval()(x, terrain, terrain64)
     assert torch.allclose(after, bg_mean(params))
+
+
+def git(repo: Path, *args: str) -> str:
+    """Run one Git command in a folder and return what it prints.
+
+    Parameters
+    ----------
+    repo : pathlib.Path
+        The folder to run the command in.
+    *args : str
+        The command's words after ``git``.
+
+    Returns
+    -------
+    str
+        The command's output, without the spaces and line ends around it.
+    """
+    # The two `-c` settings give the commit an author, which Git requires and
+    # which a machine that runs the tests may not have set.
+    command = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *args]
+    return subprocess.run(
+        command, cwd=repo, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+@pytest.fixture
+def small_repo(tmp_path: Path) -> Path:
+    """Make a Git repository with one committed file in each of three folders.
+
+    Returns
+    -------
+    pathlib.Path
+        The repository's folder. It holds ``src/code.py``, ``scripts/tool.py``
+        and ``runs/example/scores.json``, all committed, and nothing else.
+    """
+    # One file of code in `src/`, one in `scripts/`, and one record in `runs/`.
+    for name in ("src/code.py", "scripts/tool.py", "runs/example/scores.json"):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True)
+        path.write_text("first version\n")
+
+    # Make the repository and commit the three files.
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-q", "-m", "first")
+    return tmp_path
+
+
+def test_git_commit_of_a_clean_tree_is_the_bare_hash(small_repo: Path) -> None:
+    """With nothing changed, the stamp is the commit's identifier and nothing more."""
+    assert git_commit(small_repo) == git(small_repo, "rev-parse", "HEAD")
+
+    # The answer is the same when asked from a folder inside the repository.
+    assert git_commit(small_repo / "src") == git(small_repo, "rev-parse", "HEAD")
+
+
+def test_git_commit_ignores_changed_records_under_runs(small_repo: Path) -> None:
+    """A changed file under ``runs/`` is a record, not code: the stamp stays bare.
+
+    Scoring several runs in a loop writes each run's score file under ``runs/``.
+    Those files are tracked, so every run after the first used to be stamped as
+    made by changed code, although no code had changed.
+    """
+    (small_repo / "runs" / "example" / "scores.json").write_text("second version\n")
+    assert git_commit(small_repo) == git(small_repo, "rev-parse", "HEAD")
+
+    # A new file that Git does not track does not count either, wherever it is.
+    (small_repo / "src" / "untracked.py").write_text("new\n")
+    assert git_commit(small_repo) == git(small_repo, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("name", ["src/code.py", "scripts/tool.py"])
+def test_git_commit_marks_changed_code(small_repo: Path, name: str) -> None:
+    """A changed tracked file outside ``runs/`` adds ``-dirty`` to the stamp."""
+    (small_repo / name).write_text("second version\n")
+    assert git_commit(small_repo) == git(small_repo, "rev-parse", "HEAD") + "-dirty"
+
+    # The answer is the same when asked from inside `runs/`.
+    assert git_commit(small_repo / "runs") == git(small_repo, "rev-parse", "HEAD") + "-dirty"

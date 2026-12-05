@@ -76,20 +76,41 @@ def run_name(model: str, kind: str, seed: int, tag: str | None = None) -> str:
     return f"{model}-{kind}-{tag}-seed{seed}"
 
 
-def git_commit() -> str:
+def git_commit(repo: Path | None = None) -> str:
     """Find which version of the code is running.
+
+    The answer is saved with every record (a run's settings, a set of scores,
+    a report), to say which code produced it.
+
+    Parameters
+    ----------
+    repo : pathlib.Path, optional
+        A folder inside the repository to ask about. The default is the folder
+        of this file, which is inside the project's repository.
 
     Returns
     -------
     str
         The 40-character identifier of the current Git commit. ``"-dirty"`` is
-        added if any file tracked by Git has been changed since that commit,
-        because the commit alone would then not reproduce the run. If Git or the
-        repository cannot be found, ``"unknown"``.
+        added if a file tracked by Git, outside the ``runs/`` folder, has been
+        changed since that commit, because the commit alone would then not
+        reproduce the record. If Git or the repository cannot be found,
+        ``"unknown"``.
+
+    Notes
+    -----
+    What counts as changed: tracked files anywhere but under ``runs/``. Files
+    that Git does not track never count.
+
+    Why ``runs/`` is left out: the files there are records, not code. Scoring
+    several runs in a loop writes each run's tracked score file, so every run
+    after the first used to get the ``-dirty`` mark although no code had
+    changed (changed on 5 December 2026). The cost of leaving the folder out:
+    a file under ``runs/`` edited by hand no longer marks later records.
     """
-    # The folder this file is in. It is inside the repository, so Git commands
-    # run there apply to the repository.
-    here = Path(__file__).resolve().parent
+    # The folder to run Git in. This file's folder is inside the repository,
+    # so Git commands run there apply to the repository.
+    here = Path(__file__).resolve().parent if repo is None else repo
 
     try:
         # Ask Git for the identifier of the current commit. `check=True` raises
@@ -99,9 +120,20 @@ def git_commit() -> str:
         ).stdout.strip()
 
         # Ask Git to list the tracked files that differ from that commit. An
-        # empty answer means that nothing has changed.
+        # empty answer means that nothing has changed. The two words after
+        # `--` say where to look: `:(top)` is the whole repository, whatever
+        # folder the command runs in, and `:(top,exclude)runs` takes the
+        # `runs` folder at the top of the repository out again.
         changed = subprocess.run(
-            ["git", "status", "--porcelain", "--untracked-files=no"],
+            [
+                "git",
+                "status",
+                "--porcelain",
+                "--untracked-files=no",
+                "--",
+                ":(top)",
+                ":(top,exclude)runs",
+            ],
             cwd=here,
             capture_output=True,
             text=True,
