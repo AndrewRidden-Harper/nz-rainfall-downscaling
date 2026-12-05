@@ -86,19 +86,53 @@ on the same two years, and not all of it would carry over to other years.
 
 This section is written by hand; `scripts/settings_sweep.py report` keeps it when it writes the tables above again.
 
-**U-Net with the Bernoulli-gamma output: learning rate 3e-3, patience 30, 10 runs (seeds 0 to 9), limit 600 epochs.**
+**U-Net with the Bernoulli-gamma output: learning rate 3e-4, patience 15, 10 runs (seeds 0 to 9), limit 300 epochs.**
 
-- The rule was set before the comparison was run, and is the one used for the squared-error U-Net (`docs/unet_sweep.md`) with its tie-break written in: take the setting with the lowest mean loss over the seeds; if two settings are within the spread between seeds, take the one further from any setting at which runs failed; among patience values that tie, take the shortest.
-- The lowest mean is at learning rate 3e-3 with patience 30: 1.2452.
-- No run failed at any setting: no loss stopped being a finite number and no run gives the same map every day. So the second part of the rule did not apply.
-- At 3e-3, patience 15 gives 1.2472 and patience 5 gives 1.2517. The step from 15 to 30 is 0.0020, a quarter of the spread between seeds at this learning rate (0.0084). That is not a tie in the sense used for the squared-error U-Net, where the two means differed by a hundredth of the spread, so the third part did not apply either.
-- **The comparison does not tell the three learning rates apart.** 1e-3 gives 1.2463 with patience 15 or 30 (the same runs: none of them reached a new low after a gap of more than 15 epochs), which is 0.0011 above the setting chosen: an eighth of the spread between seeds at 3e-3 and a quarter of that at 1e-3 (0.0044). 3e-4 gives 1.2488. The first part of the rule decides between them, as it did for the squared-error U-Net.
-- **At 3e-3 the runs behave in two ways.** Seeds 0 and 4 trained for 151 and 143 epochs and reached 1.2351 and 1.2400, the two lowest losses of the 15 runs. Their loss on the fitting years fell slowly and stayed close to the early-stopping loss, and they were still reaching new lows after 110 epochs. Seeds 1, 2 and 3 stopped after 58 to 71 epochs at 1.2452 to 1.2570, which includes the highest loss of the 15 runs. This is why the spread between seeds at 3e-3 is about twice that at the other learning rates.
-- **The setting chosen is at the edge of what was compared**, in both directions: the highest of the three learning rates and the longest patience. A higher learning rate or a longer patience was not tried, so this comparison cannot say that the loss would not go lower still.
-- The mean absolute error of the distribution's mean on the same years is 2.037 mm/day at the setting chosen, 2.033 at 1e-3 and 2.067 at 3e-4 (all 730 days, so including the few that the scores leave out for a missing input).
-- A run at the setting chosen took 2.2 to 5.7 minutes (3.7 on average), so by the design's rule for repeat runs the network is trained 10 times.
-- The longest run took 151 epochs, far below the limit of 600. The final runs are given the same limit of 600; the squared-error networks have 300.
+This is the second choice made from the comparison above. The first, learning rate 3e-3 with patience 30, was dropped after one of ten runs trained with it failed. Both choices were made on the early-stopping years, 1979 to 1980. No run at 3e-3 has been scored on the test years.
 
-**What differs from the squared-error U-Net.** That network uses learning rate 1e-3 and patience 15. In its own comparison a patience of 30 gave it nothing (25.052 against 25.053 mm²) and 3e-3 was worse than 1e-3 (25.32 against 25.05), so each U-Net is trained at the setting its own comparison picked, and the two are not trained alike.
+### The rule
 
-**The choice and the loss are not independent.** The settings were chosen for giving the lowest loss on 1979 to 1980, and with a long patience the lowest value is picked from many epochs measured on those same two years, so the loss of the chosen setting on those years flatters it a little. The test years played no part.
+The rule was set before the comparison was run. It is the one used for the squared-error U-Net (`docs/unet_sweep.md`), with that comparison's tie-break written in:
+
+1. take the setting with the lowest mean loss over the seeds;
+2. if two settings are within the spread between seeds, take the one further from any setting at which runs failed (a loss that is not a finite number, or the same output every day);
+3. among patience values that tie, take the shortest.
+
+### What happened, in order
+
+**1. The first choice: learning rate 3e-3, patience 30.** Among the 15 runs of the comparison the lowest mean is at 3e-3 with patience 30: 1.2452. No run of the 15 had failed, so part 2 of the rule did not apply and part 1 decided. The comparison did not tell the three learning rates apart: 1e-3 gives 1.2463 and 3e-4 gives 1.2488, and these differences are smaller than the spread between seeds (0.0044 to 0.0084). At 3e-3, patience 15 gives 1.2472, which is a quarter of the spread between seeds above patience 30, and not a tie in the sense used for the squared-error U-Net (a hundredth of the spread).
+
+**2. Ten runs at that setting, of which one failed.** The network was trained 10 times at 3e-3 with patience 30 and a limit of 600 epochs (`runs/unet-bg-seed0` to `9`):
+
+| Run | Epochs run | Best epoch | Lowest early-stopping loss | Seconds |
+|---|---|---|---|---|
+| unet-bg-seed0 | 155 | 125 | 1.2411 | 351.8 |
+| unet-bg-seed1 | 65 | 35 | 1.2493 | 147.3 |
+| unet-bg-seed2 | 99 | 69 | 1.2368 | 223.8 |
+| unet-bg-seed3 | 55 | 25 | 1.2501 | 125.6 |
+| unet-bg-seed4 | 124 | 94 | 1.2382 | 280.2 |
+| unet-bg-seed5 | 69 | 39 | 1.2444 | 155.3 |
+| unet-bg-seed6 | 394 | 364 | 1.7040 | 889.8 |
+| unet-bg-seed7 | 77 | 47 | 1.2438 | 175.6 |
+| unet-bg-seed8 | 104 | 74 | 1.2407 | 236.8 |
+| unet-bg-seed9 | 133 | 103 | 1.2444 | 301.5 |
+
+- Nine runs reached a lowest loss of 1.2368 to 1.2501 (mean 1.2432, standard deviation 0.0045), in 55 to 155 epochs.
+- **The run from seed 6 failed.** Its loss on the early-stopping years was 7.9056 after the first epoch and stayed there, to four decimal places, for 95 epochs. At epoch 96 it fell to 1.73, and it ended at 1.7040. That is no better than a prediction that ignores the day's weather (1.6914, above). Its saved network gives exactly the same three output maps for every day: the standard deviation of each output over the early-stopping days is 0 at every cell, and its wet-day probability averages 0.367, the share of wet cell-days in the fitting years. `scripts/evaluate.py` gives the scores of this run on the early-stopping years in `runs/unet-bg-seed6/scores.json`.
+- Early stopping did not end the failed run quickly. While its loss was stuck, and again after the fall, it kept reaching new lows in the fifth decimal place, and each one counts as an improvement. The run took 394 epochs and 15 minutes, against 2 to 6 minutes for the others.
+- The comparison had not shown this: its five runs at 3e-3 all worked. Counting both sets, 1 run in 15 failed at 3e-3.
+
+**3. The second choice: learning rate 3e-4.** With a failed run at 3e-3, part 2 of the rule applies. Of the two learning rates at which no run failed, 1e-3 has the lower mean (1.2463 against 1.2488). The two are within the spread between seeds (0.0044 and 0.0047), so the rule takes the one further from 3e-3, which is 3e-4. DeepESD's learning rate was chosen in the same way for the same reason: 3e-4 in place of 1e-3, because a run had failed at 3e-3 (`docs/design.md`, "Learning rate").
+
+**4. Patience 15.** At 3e-4, patience 15 and patience 30 give the same result: the five runs are the same up to their lowest loss, because none reached a new low after a gap of more than 15 epochs. They tie, and part 3 takes the shorter. Patience 5 was not counted as tied with them: it would have ended one run of the five before its lowest loss (seed 3: 1.2531 in place of 1.2512), which raises the mean to 1.2492.
+
+### What to keep in mind
+
+- **The comparison cannot say that the setting chosen is the best of the three.** Its mean loss is the highest of the three learning rates, by less than the spread between seeds. The rule prefers it because it is furthest from the learning rate at which a run failed.
+- **What the caution may cost, on the early-stopping years.** The nine working runs at 3e-3 average 1.2432, the five runs at 1e-3 average 1.2463, and the five at 3e-4 average 1.2488. The mean absolute error of the distribution's mean on the same years is 2.067 mm/day at 3e-4, 2.033 at 1e-3 and 2.037 at 3e-3 in the comparison (all 730 days, so including the few that the scores leave out for a missing input).
+- **Five runs without a failure do not show that a setting never fails.** At 3e-3 the first five runs worked and one of the next ten did not. The ten final runs at 3e-4 are a further check of that setting; their record is in `docs/results.md`.
+- **Why the run failed was not looked into.** The record shows a network that stopped responding to its inputs within the first epoch, and a loss that hardly moved for 95 epochs. Which part of the network was responsible has not been tested.
+- A run at 3e-4 took 1.9 to 2.2 minutes in the comparison, with patience 30, so by the design's rule for repeat runs the network is trained 10 times. With patience 15 those runs would have stopped after 34 to 42 epochs, far below the limit of 300 that the other networks have.
+- **The same stopping rule now applies to all three networks** (patience 15), and the two U-Nets differ in learning rate: 1e-3 for squared error, 3e-4 for the Bernoulli-gamma output. Each is at the setting its own comparison and the rule gave.
+
+**The choice and the loss are not independent.** The settings were chosen for giving a low loss on 1979 to 1980, and the lowest value of each run is picked from many epochs measured on those same two years, so a loss on those years flatters the network a little. The test years played no part.

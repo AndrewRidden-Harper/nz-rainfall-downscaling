@@ -21,7 +21,7 @@ draws is chosen from these tables, written into ``nzrain.evaluate``, and only
 then are the test years scored.
 
 Usage:
-    uv run python scripts/draws_study.py --runs runs/unet-bg-seed? \
+    uv run python scripts/draws_study.py --runs runs/unet-bg-lr3e4-seed? \
         --compare runs/unet-mse-seed?
 """
 

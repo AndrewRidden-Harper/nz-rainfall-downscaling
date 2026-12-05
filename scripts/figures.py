@@ -29,8 +29,8 @@ Usage:
     uv run python scripts/figures.py --period test_hist --suffix rung2 \
         --runs runs/deepesd-mse-seed0 runs/unet-mse-seed0
     uv run python scripts/figures.py --period test_hist --suffix rung3 \
-        --runs runs/deepesd-mse-p15-seed0 runs/unet-mse-seed0 runs/unet-bg-seed0 \
-        --distribution-run runs/unet-bg-seed0
+        --runs runs/deepesd-mse-p15-seed0 runs/unet-mse-seed0 runs/unet-bg-lr3e4-seed0 \
+        --distribution-run runs/unet-bg-lr3e4-seed0
 """
 
 import argparse

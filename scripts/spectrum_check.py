@@ -28,7 +28,7 @@ Usage:
     uv run python scripts/spectrum_check.py \
         --runs runs/deepesd-mse-p15-seed* runs/unet-mse-seed*
     uv run python scripts/spectrum_check.py --draws \
-        --runs runs/deepesd-mse-p15-seed? runs/unet-mse-seed? runs/unet-bg-seed?
+        --runs runs/deepesd-mse-p15-seed? runs/unet-mse-seed? runs/unet-bg-lr3e4-seed?
 """
 
 import argparse

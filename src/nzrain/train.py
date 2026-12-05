@@ -54,9 +54,11 @@ DEFAULT_PATIENCE = {"deepesd": 15, "unet": 15}
 # The settings of a network that predicts a Bernoulli-gamma distribution (kind
 # "bg"), where they differ from those of the same network trained with squared
 # error. They were chosen on the early-stopping years in a comparison of their
-# own (docs/unet_bg_sweep.md). The limit on epochs is the one that comparison
-# was run with: at this learning rate some runs train for about 150 epochs.
-BG_SETTINGS = {"unet": {"lr": 3e-3, "patience": 30, "max_epochs": 600}}
+# own (docs/unet_bg_sweep.md). The U-Net's first ten runs of this kind were
+# trained with learning rate 3e-3, patience 30 and a limit of 600 epochs, and
+# one of them failed; they are kept, and are reproduced with
+# `--lr 3e-3 --patience 30 --max-epochs 600`.
+BG_SETTINGS = {"unet": {"lr": 3e-4}}
 
 
 @dataclass
@@ -468,7 +470,7 @@ def usual_settings(model: str, kind: str) -> dict:
     >>> usual_settings("unet", "mse")
     {'lr': 0.001, 'patience': 15, 'max_epochs': 300}
     >>> usual_settings("unet", "bg")
-    {'lr': 0.003, 'patience': 30, 'max_epochs': 600}
+    {'lr': 0.0003, 'patience': 15, 'max_epochs': 300}
     """
     # The network's settings when it is trained with squared error.
     settings = {
