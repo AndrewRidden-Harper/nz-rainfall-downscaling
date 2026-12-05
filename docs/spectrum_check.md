@@ -45,8 +45,38 @@ exists only along the grid's diagonals. Produced by `scripts/spectrum_check.py`.
 | unet-mse-seed7 | 56.7 | -2.1 dB (1%) | -4.3 dB (3%) | -5.0 dB (8%) | -5.5 dB (19%) | -11.5 dB (69%) |
 | unet-mse-seed8 | 73.8 | -2.4 dB (1%) | -4.6 dB (2%) | -5.6 dB (8%) | -6.5 dB (20%) | -13.1 dB (69%) |
 | unet-mse-seed9 | 55.0 | -1.8 dB (1%) | -3.6 dB (2%) | -4.6 dB (7%) | -5.9 dB (23%) | -11.2 dB (67%) |
+| **unet-bg-lr3e4: mean of 10 runs** | 89.2 | -2.9 dB (1%) | -5.0 dB (3%) | -6.6 dB (9%) | -6.9 dB (21%) | -14.1 dB (66%) |
+| unet-bg-lr3e4-seed0 | 94.0 | -3.8 dB (2%) | -6.1 dB (4%) | -7.6 dB (11%) | -7.2 dB (20%) | -14.3 dB (63%) |
+| unet-bg-lr3e4-seed1 | 69.5 | -2.3 dB (1%) | -4.4 dB (2%) | -6.4 dB (11%) | -6.8 dB (25%) | -11.9 dB (61%) |
+| unet-bg-lr3e4-seed2 | 74.9 | -2.2 dB (1%) | -4.5 dB (2%) | -5.9 dB (8%) | -6.0 dB (18%) | -13.3 dB (70%) |
+| unet-bg-lr3e4-seed3 | 82.8 | -2.3 dB (1%) | -4.3 dB (2%) | -5.8 dB (7%) | -6.6 dB (19%) | -14.1 dB (71%) |
+| unet-bg-lr3e4-seed4 | 123.2 | -3.2 dB (1%) | -5.7 dB (2%) | -6.9 dB (7%) | -7.2 dB (16%) | -17.7 dB (74%) |
+| unet-bg-lr3e4-seed5 | 139.5 | -2.2 dB (0%) | -4.1 dB (1%) | -6.2 dB (5%) | -7.2 dB (14%) | -19.6 dB (80%) |
+| unet-bg-lr3e4-seed6 | 66.1 | -3.0 dB (1%) | -4.6 dB (3%) | -6.1 dB (10%) | -6.3 dB (22%) | -12.0 dB (64%) |
+| unet-bg-lr3e4-seed7 | 65.7 | -2.8 dB (1%) | -4.9 dB (3%) | -6.2 dB (11%) | -7.0 dB (27%) | -11.2 dB (58%) |
+| unet-bg-lr3e4-seed8 | 75.5 | -3.4 dB (2%) | -5.8 dB (4%) | -7.6 dB (14%) | -7.5 dB (28%) | -11.5 dB (53%) |
+| unet-bg-lr3e4-seed9 | 101.0 | -3.4 dB (1%) | -5.3 dB (3%) | -7.2 dB (9%) | -7.5 dB (20%) | -15.2 dB (67%) |
+| **unet-bg-lr3e4-draws: mean of 10 runs** | 334.6 | -2.7 dB (0%) | -3.8 dB (0%) | +0.1 dB (0%) | +12.0 dB (17%) | +30.6 dB (82%) |
+| unet-bg-lr3e4-draws-seed0 | 325.2 | -3.6 dB (0%) | -4.8 dB (1%) | -0.5 dB (0%) | +11.6 dB (16%) | +30.2 dB (82%) |
+| unet-bg-lr3e4-draws-seed1 | 362.8 | -2.1 dB (0%) | -3.1 dB (0%) | +1.0 dB (0%) | +13.1 dB (18%) | +31.7 dB (81%) |
+| unet-bg-lr3e4-draws-seed2 | 339.7 | -2.1 dB (0%) | -3.4 dB (0%) | +0.5 dB (0%) | +12.3 dB (17%) | +30.8 dB (82%) |
+| unet-bg-lr3e4-draws-seed3 | 337.4 | -2.2 dB (0%) | -3.2 dB (0%) | +0.4 dB (0%) | +12.2 dB (17%) | +30.7 dB (82%) |
+| unet-bg-lr3e4-draws-seed4 | 335.0 | -3.1 dB (0%) | -4.4 dB (1%) | -0.0 dB (0%) | +12.0 dB (17%) | +30.6 dB (82%) |
+| unet-bg-lr3e4-draws-seed5 | 335.0 | -2.1 dB (0%) | -3.1 dB (0%) | +0.3 dB (0%) | +12.1 dB (17%) | +30.6 dB (82%) |
+| unet-bg-lr3e4-draws-seed6 | 318.4 | -2.9 dB (0%) | -3.7 dB (0%) | -0.2 dB (0%) | +11.4 dB (16%) | +30.0 dB (83%) |
+| unet-bg-lr3e4-draws-seed7 | 333.7 | -2.7 dB (0%) | -3.8 dB (0%) | +0.2 dB (0%) | +12.0 dB (17%) | +30.6 dB (82%) |
+| unet-bg-lr3e4-draws-seed8 | 335.0 | -3.3 dB (0%) | -4.4 dB (1%) | -0.2 dB (0%) | +12.0 dB (17%) | +30.6 dB (82%) |
+| unet-bg-lr3e4-draws-seed9 | 323.8 | -3.2 dB (0%) | -4.2 dB (0%) | -0.3 dB (0%) | +11.6 dB (16%) | +30.1 dB (83%) |
 
 The shares are averaged over a model's runs, so a row's shares need not add up to
 exactly 100%. The RALSD of each run here equals the one in its `scores.json`.
 
-Code at commit `ae658eff34181e39ba711a30daa21efc8de71241`.
+A row with `-draws` in its name is not a prediction of the day's map. It is one
+random draw from each cell's predicted distribution, the cells drawn independently
+of each other, so neighbouring cells do not go together as they do in real rain.
+The row shows the result: much more variation than the truth at the smallest
+scales. The row above it, without `-draws`, is the mean of each distribution. The
+RALSD of a `-draws` row is that of the run's first saved map of draws; the
+`scores.json` holds the mean over several such maps.
+
+Code at commit `4a87cd4c72f8d1c6355d85f56b84f52722bc5f6f`.
