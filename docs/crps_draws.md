@@ -80,5 +80,6 @@ This section is written by hand; `scripts/draws_study.py` keeps it when it write
 - **The cost is small.** One estimate from 1,000 draws takes 4.7 seconds for the 730 early-stopping days on the graphics card, so under a minute for the 7,300 test days of one run.
 - **The error is nearly the same for every run** (0.0013 to 0.0015 mm/day over the domain with 1,000 draws), so it does not change the spread over runs, which is 0.0094 or 0.0095 at every number of draws.
 - **The estimate is still reported as it is, and not the fair one**, so that climatology and the network are scored by one estimator. Climatology needs no correction: its forecast is its set of past days itself, not draws from a wider distribution. The amount by which each run's CRPS is too high is saved with its scores (`crps_fair_gap` in `scores.json`) and given in `docs/results.md`.
+- **The Bernoulli-gamma DeepESD, added afterwards, is scored with the same number of draws and the same seed.** The amount by which its CRPS is too high was measured for each of its runs in the same way: 0.0014 mm/day over the domain on the test years (`docs/results.md`).
 
 The draws are made independently at every cell and day. That is all the CRPS needs, because it is computed cell by cell. It also means that a map made of one draw per cell is not a rain field: see `docs/results.md`.
