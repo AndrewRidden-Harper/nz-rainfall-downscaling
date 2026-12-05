@@ -38,6 +38,7 @@ from nzrain.evaluate import bg_crps, climatology_crps, load_evaluation_period, p
 from nzrain.models import build_model
 from nzrain.runs import git_commit
 from nzrain.scores import area_mean
+from nzrain.train import default_device
 
 # The heading of the document's last section, which is written by hand and kept
 # when the tables above it are written again.
@@ -290,8 +291,21 @@ def kept_section(document: str) -> str:
     return ""
 
 
-def main() -> None:
-    """Measure the estimates for the runs given on the command line and write them up."""
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Read the script's options.
+
+    Parameters
+    ----------
+    argv : list of str, optional
+        The words after the script's name. By default, those the program was
+        started with.
+
+    Returns
+    -------
+    argparse.Namespace
+        The options as attributes: ``runs``, ``compare``, ``draws``, ``seeds``,
+        ``draws_all_runs``, ``device``, ``data_dir``, ``save`` and ``out``.
+    """
     parser = argparse.ArgumentParser(description="CRPS from random draws: how many draws?")
     parser.add_argument("--runs", type=Path, nargs="+", required=True, help="runs of kind bg")
     parser.add_argument(
@@ -306,13 +320,22 @@ def main() -> None:
         default=None,
         help="numbers of draws for the runs after the first (default: the same as --draws)",
     )
-    parser.add_argument("--device", default="cuda")
+    parser.add_argument(
+        "--device",
+        default=default_device(),
+        help="cuda or cpu (default: the graphics card if there is one, else the processor)",
+    )
     parser.add_argument(
         "--data-dir", type=Path, default=Path.home() / "data/cordex-ml-bench/NZ_domain"
     )
     parser.add_argument("--save", type=Path, default=Path("runs/sweeps/crps_draws.json"))
     parser.add_argument("--out", type=Path, default=Path("docs/crps_draws.md"))
-    args = parser.parse_args()
+    return parser.parse_args(argv)
+
+
+def main() -> None:
+    """Measure the estimates for the runs given on the command line and write them up."""
+    args = parse_args()
     device = torch.device(args.device)
 
     # The early-stopping years and climatology, and nothing else: this script

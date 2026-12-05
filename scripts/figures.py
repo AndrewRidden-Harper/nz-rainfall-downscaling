@@ -559,6 +559,43 @@ def figure_score_maps(
     plt.close(fig)
 
 
+def check_distribution_run(run_dir: Path, period: str) -> None:
+    """Stop if a run's distribution is asked for on a test period it was not scored on.
+
+    The distribution figure runs the network on one day of the period. For a
+    test period that is a look at the test years, so it is allowed only for a
+    run that has already been scored on that period, which takes the
+    deliberate ``--final`` of ``scripts/evaluate.py``. The early-stopping
+    years need no such check.
+
+    Parameters
+    ----------
+    run_dir : pathlib.Path
+        The run's folder.
+    period : {"val", "test_hist", "test_future"}
+        The period the figures are drawn for.
+
+    Raises
+    ------
+    SystemExit
+        If the period is a test period and the run's scores file has no entry
+        for it.
+    """
+    # The early-stopping years are open to every run.
+    if period == "val":
+        return
+
+    # The periods the run has been scored on: the keys of its scores file.
+    path = run_dir / "scores.json"
+    scored = json.loads(path.read_text()) if path.exists() else {}
+    if period not in scored:
+        raise SystemExit(
+            f"{run_dir.name} has not been scored on {period}. The figure of its distribution "
+            "would run it on a day of a test period, which is only done for a final model: "
+            "score it first with scripts/evaluate.py --final, or draw the early-stopping years."
+        )
+
+
 def main() -> None:
     """Draw both figures for one period, as asked on the command line."""
     parser = argparse.ArgumentParser(description="Draw the evaluation figures for one period.")
@@ -584,6 +621,11 @@ def main() -> None:
         help="a run of kind bg, to draw its predicted distribution for the example day",
     )
     args = parser.parse_args()
+
+    # A run's distribution may be drawn for a test period only if the run was
+    # scored on it. Checked before anything is loaded.
+    if args.distribution_run is not None:
+        check_distribution_run(args.distribution_run, args.period)
 
     # The end of the file names: nothing, or an underscore and the suffix.
     ending = "" if args.suffix is None else f"_{args.suffix}"

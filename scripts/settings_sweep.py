@@ -61,7 +61,7 @@ from nzrain.evaluate import predict_period
 from nzrain.losses import WET_THRESHOLD, bernoulli_gamma_nll
 from nzrain.models import KINDS, Kind, build_model
 from nzrain.runs import git_commit
-from nzrain.train import DEFAULT_LR, TrainConfig, train
+from nzrain.train import DEFAULT_LR, LossNotFinite, TrainConfig, default_device, train
 
 # A run is called dead when its predicted rainfall varies by less than this from
 # day to day (the standard deviation over days, averaged over cells, in mm).
@@ -161,7 +161,7 @@ def replay_patience(val_losses: list[float], patience: int) -> dict:
     Examples
     --------
     With a patience of 2, the run below stops after its 4th epoch (two epochs
-    without beating 4.0) and never reaches the 3.0 of epoch 5. A patience of 3
+    without going below 4.0) and never reaches the 3.0 of epoch 5. A patience of 3
     gets there:
 
     >>> losses = [5.0, 4.0, 4.5, 4.2, 3.0, 3.5]
@@ -247,7 +247,8 @@ def train_once(
 
         If the loss stopped being a finite number, training cannot go on. The
         run is then recorded with ``failed`` set to True and only its settings,
-        its time and the error's message.
+        its time and the error's message. No other error is recorded as a
+        failed run: it is passed on and stops the comparison.
     """
     # The seed fixes the network's random starting weights.
     torch.manual_seed(seed)
@@ -269,13 +270,16 @@ def train_once(
     if on_card:
         torch.cuda.reset_peak_memory_stats()
 
-    # Train, timing the whole run. The training loop raises an error when the
-    # loss is no longer a finite number. For a comparison of settings that is a
-    # result to record, not a reason to stop: note the run as failed and go on.
+    # Train, timing the whole run. The training loop raises an error of its own
+    # kind when the loss is no longer a finite number. For a comparison of
+    # settings that is a result to record, not a reason to stop: note the run
+    # as failed and go on. Any other error (the card running out of memory,
+    # say) is not a property of the setting, so it is not caught here and
+    # stops the comparison.
     started = time.perf_counter()
     try:
         history = train(cfg, model, fit, val, terrain, terrain64).history
-    except RuntimeError as error:
+    except LossNotFinite as error:
         return {
             "model": model_name,
             "kind": kind,
@@ -1166,7 +1170,11 @@ def main() -> None:
     run.add_argument("--patience", type=int, nargs="+", required=True, help="patience values")
     run.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     run.add_argument("--max-epochs", type=int, default=600)
-    run.add_argument("--device", default="cuda")
+    run.add_argument(
+        "--device",
+        default=default_device(),
+        help="cuda or cpu (default: the graphics card if there is one, else the processor)",
+    )
     run.add_argument(
         "--shared",
         action="store_true",

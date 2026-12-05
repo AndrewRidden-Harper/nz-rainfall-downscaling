@@ -10,6 +10,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+import torch
 
 from .test_evaluate import LAND, constant_params, toy_period
 
@@ -119,3 +120,13 @@ def test_report_gives_noise_and_error_for_each_number_of_draws():
 
     # The numbers to compare with are given.
     assert "- climatology's CRPS: 2.5000; 5.0000" in lines
+
+
+@pytest.mark.parametrize(("has_card", "expected"), [(True, "cuda"), (False, "cpu")])
+def test_the_script_falls_back_to_the_processor(has_card, expected, monkeypatch):
+    """Check that the script computes on the card if there is one, else on the processor."""
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: has_card)
+    script = load_script()
+
+    assert script.parse_args(["--runs", "runs/x"]).device == expected
+    assert script.parse_args(["--runs", "runs/x", "--device", "cpu"]).device == "cpu"

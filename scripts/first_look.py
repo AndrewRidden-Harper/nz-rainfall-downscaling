@@ -8,7 +8,7 @@ in ``docs/data_notes.md``.
 Usage: uv run python scripts/first_look.py ~/data/cordex-ml-bench/NZ_domain
 """
 
-import sys
+import argparse
 from pathlib import Path
 
 import numpy as np
@@ -143,6 +143,9 @@ def main(root: Path) -> None:
 
 # Run `main` only when this file is run as a script, not when it is imported.
 if __name__ == "__main__":
-    # The first command-line argument is the data folder. `expanduser` turns a
+    # The one command-line argument is the data folder. `argparse` checks that
+    # it is there and prints a usage line for `--help`. `expanduser` turns a
     # leading "~" into the home folder.
-    main(Path(sys.argv[1]).expanduser())
+    parser = argparse.ArgumentParser(description="Print the facts about the benchmark's files.")
+    parser.add_argument("root", type=Path, help="the unpacked NZ_domain folder")
+    main(parser.parse_args().root.expanduser())

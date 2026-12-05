@@ -91,6 +91,24 @@ def test_early_stopping_years_need_no_confirmation(monkeypatch):
     assert args.final is False
 
 
+@pytest.mark.parametrize(("has_card", "expected"), [(True, "cuda"), (False, "cpu")])
+def test_the_script_falls_back_to_the_processor(has_card, expected, monkeypatch):
+    """Check that scoring computes on the card if there is one, else on the processor.
+
+    Without this, the scoring command in the README stops with an error on a
+    machine that has no NVIDIA graphics card.
+    """
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: has_card)
+    script = load_script()
+
+    monkeypatch.setattr(sys, "argv", ["evaluate.py", "--climatology"])
+    assert script.parse_args().device == expected
+
+    # A device that is asked for wins.
+    monkeypatch.setattr(sys, "argv", ["evaluate.py", "--climatology", "--device", "cpu"])
+    assert script.parse_args().device == "cpu"
+
+
 def made_up_run(folder: Path, kind: str) -> Path:
     """Write the files of a trained run, for a stand-in network without weights.
 
@@ -238,3 +256,28 @@ def test_climatology_gets_draws_from_its_ensemble(tiny_data_dir, tmp_path, monke
     assert len(torch.load(tmp_path / "outputs/climatology/per_year_draws_1979_1980.pt")) == (
         DRAW_REALISATIONS
     )
+
+
+@pytest.mark.parametrize("period", ["test_hist", "test_future"])
+def test_the_whole_script_stops_before_loading_a_test_period_without_final(
+    period, tmp_path, monkeypatch
+):
+    """Check the ``--final`` guard through ``main``, not only through the option parser.
+
+    The script must stop before it reads any data. So the function that loads
+    a period is replaced by one that fails the test if it is ever called.
+    """
+    script = load_script()
+
+    def must_not_load(*args, **kwargs):
+        """Fail: the guard should have stopped the script before this."""
+        raise AssertionError("a test period was loaded without --final")
+
+    monkeypatch.setattr(script, "load_evaluation_period", must_not_load)
+    words = ["--climatology", "--period", period, "--data-dir", str(tmp_path)]
+    monkeypatch.setattr(sys, "argv", ["evaluate.py", *words])
+
+    # `argparse` reports the missing word by exiting with status 2.
+    with pytest.raises(SystemExit) as stopped:
+        script.main()
+    assert stopped.value.code == 2

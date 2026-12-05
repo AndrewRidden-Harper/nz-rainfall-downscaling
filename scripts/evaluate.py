@@ -65,6 +65,7 @@ from nzrain.evaluate import (
 from nzrain.models import build_model
 from nzrain.runs import git_commit, save_scores
 from nzrain.scores import area_mean
+from nzrain.train import default_device
 
 
 def parse_args() -> argparse.Namespace:
@@ -93,7 +94,11 @@ def parse_args() -> argparse.Namespace:
     )
 
     # Where to compute, and where the files are.
-    parser.add_argument("--device", default="cuda")
+    parser.add_argument(
+        "--device",
+        default=default_device(),
+        help="cuda or cpu (default: the graphics card if there is one, else the processor)",
+    )
     parser.add_argument(
         "--data-dir", type=Path, default=Path.home() / "data/cordex-ml-bench/NZ_domain"
     )

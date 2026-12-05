@@ -7,6 +7,7 @@ the right answer can be worked out by hand.
 import argparse
 import importlib.util
 import json
+import sys
 from pathlib import Path
 from types import ModuleType
 
@@ -233,7 +234,7 @@ def test_replay_table_cuts_long_runs_off_where_a_short_patience_would():
     """Check the losses and epochs of a long run cut off at a patience of 5.
 
     The run below reaches 4.0 in its 2nd epoch, then goes 5 epochs without
-    beating it, and only then finds 1.0. A patience of 5 would have stopped
+    going below it, and only then finds 1.0. A patience of 5 would have stopped
     after epoch 7 with 4.0; the patience of 15 it was run with found the 1.0.
     """
     script = load_script()
@@ -299,3 +300,53 @@ def test_writing_the_report_again_keeps_the_hand_written_section(tmp_path):
     # Writing it a second time changes nothing.
     sweep.write_report(argparse.Namespace(results=[results_path], final_runs=[], out=out))
     assert out.read_text() == text
+
+
+def test_only_a_loss_that_is_not_finite_counts_as_a_failed_run(monkeypatch):
+    """Check that the comparison records a broken-down training, and nothing else, as failed.
+
+    A failed run is a result: the rule for choosing settings reads it. So an
+    error that says nothing about the setting, such as the graphics card
+    running out of memory, must stop the comparison and not be counted.
+    """
+    script = load_script()
+    from nzrain.train import LossNotFinite
+
+    # A network is not needed: the stand-in training never uses it.
+    monkeypatch.setattr(script, "build_model", lambda model, kind: None)
+
+    def train_once_with(error: Exception) -> dict:
+        """Run the script's `train_once` with a training that raises this error."""
+
+        def train(cfg, model, fit, val, terrain, terrain64):
+            raise error
+
+        monkeypatch.setattr(script, "train", train)
+        return script.train_once("unet", "mse", 1e-3, 5, 0, 10, None, None, None, None, "cpu")
+
+    # The loss stopped being a finite number: recorded as a failed run.
+    record = train_once_with(LossNotFinite("The loss is not finite at epoch 3; try a lower lr"))
+    assert record["failed"] is True
+    assert record["error"].startswith("The loss is not finite")
+    assert (record["lr"], record["patience"], record["seed"]) == (1e-3, 5, 0)
+
+    # Any other error is passed on. The card's out-of-memory error is a kind
+    # of RuntimeError, which is what this stands for.
+    with pytest.raises(RuntimeError, match="out of memory"):
+        train_once_with(RuntimeError("CUDA out of memory"))
+
+
+@pytest.mark.parametrize(("has_card", "expected"), [(True, "cuda"), (False, "cpu")])
+def test_the_comparison_falls_back_to_the_processor(has_card, expected, monkeypatch, tmp_path):
+    """Check that ``run`` computes on the card if there is one, else on the processor."""
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: has_card)
+    script = load_script()
+
+    # Put a recorder in place of the step itself, then start the script.
+    seen: list = []
+    monkeypatch.setattr(script, "run_sweep", seen.append)
+    words = ["run", "--model", "unet", "--lrs", "1e-3", "--patience", "5"]
+    monkeypatch.setattr(sys, "argv", ["settings_sweep.py", *words, "--save", str(tmp_path / "s")])
+    script.main()
+
+    assert seen[0].device == expected
