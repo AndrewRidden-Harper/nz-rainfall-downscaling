@@ -1,0 +1,65 @@
+# New Zealand scores of the 40 entries in the benchmark paper's scorecard for
+# the experiment used in this project (ESD pseudo-reality: trained on 1961 to
+# 1980, scored on 1981 to 2000).
+#
+# Source: Supplementary Figure S12, page 15 of CORDEX_ML_Bench_Supplemental.pdf,
+#   the supplement to Rampal et al. (2026), CORDEX-ML-Bench, arXiv 2606.29172.
+#   The file is in Zenodo record 20985924 (https://zenodo.org/records/20985924),
+#   doi 10.5281/zenodo.15689546 (all versions), under the CC BY 4.0 licence.
+# Read on 5 December 2026.
+#
+# How it was read: from the text stored in the PDF page, placed by its
+#   position on the page, not typed in by eye. The rows are the 40 entries of
+#   the half of the figure for that experiment, the column is the one
+#   headed NZ, and each cell of the figure holds two numbers. This file keeps
+#   the upper-left number of each cell, which the figure's legend marks as the
+#   score on 1981 to 2000. The figure's caption gives the two positions the
+#   other way round; the legend is followed here. Every cell held exactly two
+#   numbers, and four rows were checked by eye against the page.
+#
+# Columns: the entry's name as printed in the figure, then RMSE (mm/day), the
+#   scores the figure heads "Mean Bias", "SDII" and "Rx1day" (each the root
+#   mean square over grid cells of a bias map, in mm/day or mm), and RALSD.
+#   The figure's sixth score (LHD) is not kept, because this project could not
+#   rebuild it. Values are as printed, to three significant figures.
+model,rmse,mean,sdii,rx1day,ralsd
+RCMGEM-mv-orog,5.58,0.14,0.31,6.79,0.32
+RCMFlow-orog,6.06,0.51,1.04,14.2,3.74
+ViT-IFCAv1,5.88,0.37,1.04,12.2,30.4
+ViT-IFCAv1-orog,6.02,0.31,1.13,15.1,34.9
+FlowMatching-v1,6.14,0.49,1.02,12.7,2.95
+FlowMatching-v1-orog,6.46,0.7,1.17,13,1.6
+ResGAN-v2,7.08,0.34,0.7,10.9,22.3
+ResGAN-v2-orog,6.89,0.29,0.77,11.1,15.9
+EnScale,6.51,0.25,0.73,14.7,25.6
+EnScale-orog,6.43,0.28,0.9,19,31.7
+ResGAN,6.54,0.44,1.47,16.5,18.6
+ResGAN-orog,6.49,0.36,1.42,14.5,16.7
+EnScale-linex,6.31,0.24,2.39,20.8,30.6
+UiBCorrDiff-orog,5.71,1.02,1.36,21.1,4.36
+ParamDiffusion-orog,5.91,0.54,0.91,12.6,11.2
+CorrDiff-TW1_NTNU-CWA,5.56,0.57,2.09,29.6,10.8
+CorrDiff-TW1_NTNU-CWA-orog,5.58,0.58,2.19,30.1,9.96
+spaGAN,6.61,0.85,1.69,23.5,30.8
+spaGAN-orog,6.93,1.05,2.34,27.2,24.4
+DeepESDcrps_IFCAv2,6.06,0.25,0.79,27.5,59.7
+DeepESDcrps_IFCAv2-orog,5.88,0.25,1.04,25,21.7
+DeepESD_IDL,8.66,0.21,0.64,28.5,376
+DeepESD-IFCAv1,5.63,0.32,1.59,27.4,20
+DeepESD-IFCAv1-orog,5.71,0.27,1.01,29,17.1
+ParamUNET,5.65,0.51,1.43,22.5,93.4
+CNRM-UNeT,6.02,0.57,1.19,24.9,55.6
+DetUNet-v2,6.81,0.53,1.59,15.5,17.3
+DetUNet-v2-orog,6.63,0.51,1.51,16.3,22.3
+DetUNet,6.35,0.64,2.03,23.6,17.5
+DetUNet-orog,6.24,0.52,1.93,20.6,25.3
+GNN4CD-orog,6.22,0.63,2.54,26,20.4
+Rossby-UNet,6.25,0.14,2.96,30.9,44
+Rossby-UNet-orog,6.1,0.18,2.63,29.9,34.6
+ANN,6.3,0.31,2.43,41.5,30.8
+ANN-orog,6.28,0.28,2.3,39.6,27.3
+XGBoost_IDL,6.26,0.23,2.77,36.7,93.8
+Prithvi-UNet,6.66,1.69,3.45,39.2,182
+Prithvi-UNet-orog,5.42,0.25,2.32,25.7,50.7
+DeepSensor,6.75,1.66,3.11,44,183
+DeepSensor-orog,6.15,0.77,2.27,43.5,121
