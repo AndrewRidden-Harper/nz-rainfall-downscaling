@@ -67,6 +67,7 @@ The split is by whole years, not random days, because neighbouring days are corr
   Averaged over cells and days. A small epsilon inside each log. Always computed in 32-bit.
 - **Single-value prediction** from the distribution: its mean, p × (1 mm + αβ). Random draws: wet with probability p, then 1 mm plus a gamma draw.
 - Predictions of rainfall are never negative. The mean-squared-error models are clipped at 0 when predicting, not when training.
+- **Two more losses, for a side study** (`docs/loss_study.md`): absolute error, and squared error on log(1 + rain) with the output turned back by exp(x) − 1 before any score. They are used with the U-Net only, their runs are scored on the early-stopping years only, and they are not among the models of the main tables. The study was added on 5 December 2026.
 
 ## Training
 

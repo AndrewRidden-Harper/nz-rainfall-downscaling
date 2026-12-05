@@ -16,6 +16,8 @@ All four networks take the day's 15 coarse input fields. Three of them stop trai
 
 The four networks form a two-by-two: DeepESD and the U-Net, each trained with squared error and with the Bernoulli-gamma output. Findings 24 to 31 read it both ways.
 
+A side study of what the loss alone changes, with the U-Net fixed and three losses, is in `docs/loss_study.md`. It is scored on the early-stopping years only and adds nothing to the tables here.
+
 **DeepESD was trained twice, and this section reports the second set of runs.** Its first 10 runs stopped with a patience of 5 and were scored on the test years. A comparison made afterwards on the early-stopping years showed that this ended the runs too soon, so the network was trained again with a patience of 15 and scored once more. The first runs are kept and are reported in full under "The first DeepESD runs, with patience 5" below, with the difference between the two sets.
 
 **The Bernoulli-gamma U-Net has a second set of runs too, at the other setting its rule could have given.** The set in this section is the one the rule chose, at learning rate 3e-4. Ten more runs at 1e-3 were trained and scored afterwards, on terms fixed beforehand, and are reported in full under "The Bernoulli-gamma U-Net at learning rate 1e-3" below. They change none of the comparisons here.
