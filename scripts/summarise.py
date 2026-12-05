@@ -404,7 +404,9 @@ def training_table(runs: list[Path]) -> str:
         config = json.loads((run / "config.json").read_text())
         with (run / "history.csv").open() as f:
             history = list(csv.DictReader(f))
-        decimals = 4 if config["kind"] == "bg" else 2
+        # Squared error in mm² needs 2 decimal places; the other losses are
+        # small numbers that differ between runs in the third or fourth place.
+        decimals = 2 if config["kind"] == "mse" else 4
         lines.append(training_row(run.name, config["lr"], config["patience"], history, decimals))
 
     return "\n".join(lines)

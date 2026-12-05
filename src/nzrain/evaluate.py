@@ -36,7 +36,7 @@ from nzrain.benchmark import diagnostics, indices
 from nzrain.climatology import Climatology, fit_climatology
 from nzrain.data import Period, load_period, load_training_split
 from nzrain.losses import WET_THRESHOLD, bg_quantile, bg_sample
-from nzrain.models import predict_rain
+from nzrain.models import Kind, predict_rain
 from nzrain.scores import area_mean, crps_ensemble_chunked, ensemble_spread, year_picks
 
 # The periods that can be scored. "val" is the early-stopping years, 1979 to
@@ -128,7 +128,7 @@ def years_label(period: Period) -> str:
 
 def predict_period(
     model: nn.Module,
-    kind: Literal["mse", "bg"],
+    kind: Kind,
     period: Period,
     terrain: torch.Tensor | None,
     terrain64: torch.Tensor | None,
@@ -140,9 +140,9 @@ def predict_period(
     ----------
     model : torch.nn.Module
         A trained network.
-    kind : {"mse", "bg"}
-        What the network outputs: one map (``"mse"``) or the three parameters
-        of a Bernoulli-gamma distribution (``"bg"``).
+    kind : {"mse", "mae", "logmse", "bg"}
+        What the network outputs: one map (every kind but ``"bg"``) or the
+        three parameters of a Bernoulli-gamma distribution (``"bg"``).
     period : Period
         The days to predict, with scaled inputs, on the same device as the
         network.
@@ -162,7 +162,7 @@ def predict_period(
     params : torch.Tensor of shape (T, 3, 128, 128), or None
         For ``"bg"``, the predicted distribution parameters (wet-day
         probability, gamma shape, gamma scale), which are needed to draw random
-        samples. ``None`` for ``"mse"``.
+        samples. ``None`` for the other kinds.
     """
     # Remember the network's mode, then switch to evaluation mode (see
     # `models.predict_rain`, which explains both this and `no_grad`).

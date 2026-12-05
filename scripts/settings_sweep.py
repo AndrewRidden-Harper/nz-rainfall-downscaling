@@ -52,7 +52,6 @@ import json
 import statistics
 import time
 from pathlib import Path
-from typing import Literal
 
 import torch
 
@@ -60,7 +59,7 @@ from nzrain.climatology import fit_climatology
 from nzrain.data import Period, load_static, load_training_split
 from nzrain.evaluate import predict_period
 from nzrain.losses import WET_THRESHOLD, bernoulli_gamma_nll
-from nzrain.models import build_model
+from nzrain.models import KINDS, Kind, build_model
 from nzrain.runs import git_commit
 from nzrain.train import DEFAULT_LR, TrainConfig, train
 
@@ -82,15 +81,27 @@ MODEL_NAMES = {"deepesd": "DeepESD", "unet": "U-Net"}
 
 # How many decimal places each kind of loss needs. The negative log-likelihood
 # differs between settings only in its third and fourth decimal places.
-LOSS_DIGITS = {"mse": 2, "bg": 4}
+LOSS_DIGITS = {"mse": 2, "mae": 4, "logmse": 4, "bg": 4}
 
 # What the loss is, for each kind of output, as a sentence for the document.
 LOSS_SENTENCE = {
     "mse": "Every loss is the mean squared error on the early-stopping years, 1979 to 1980, "
     "in mm², computed on the network's raw outputs.",
+    "mae": "Every loss is the mean absolute error on the early-stopping years, 1979 to 1980, "
+    "in mm/day, computed on the network's raw outputs.",
+    "logmse": "Every loss is the mean squared error on the early-stopping years, 1979 to 1980, "
+    "between the network's raw output and log(1 + rain). It has no simple unit, and lower is "
+    "better.",
     "bg": "Every loss is the mean negative log-likelihood of the rainfall of the early-stopping "
     "years, 1979 to 1980, under the predicted Bernoulli-gamma distributions, averaged over "
     "days and cells. It has no simple unit, and lower is better.",
+}
+
+# What to add to a network's name for each kind of output other than "mse".
+KIND_TITLES = {
+    "mae": "absolute error",
+    "logmse": "squared error on log(1 + rain)",
+    "bg": "Bernoulli-gamma",
 }
 
 
@@ -107,8 +118,8 @@ def network_title(results: dict) -> str:
     Returns
     -------
     str
-        The network's plain name, with its kind of output if that is a
-        distribution.
+        The network's plain name, with its kind of output or its loss if that
+        is not squared error.
 
     Examples
     --------
@@ -116,9 +127,12 @@ def network_title(results: dict) -> str:
     'U-Net'
     >>> network_title({"model": "unet", "kind": "bg"})
     'U-Net, Bernoulli-gamma'
+    >>> network_title({"model": "unet", "kind": "mae"})
+    'U-Net, absolute error'
     """
     name = MODEL_NAMES[results["model"]]
-    return f"{name}, Bernoulli-gamma" if results.get("kind", "mse") == "bg" else name
+    kind = results.get("kind", "mse")
+    return f"{name}, {KIND_TITLES[kind]}" if kind in KIND_TITLES else name
 
 
 def replay_patience(val_losses: list[float], patience: int) -> dict:
@@ -179,7 +193,7 @@ def replay_patience(val_losses: list[float], patience: int) -> dict:
 
 def train_once(
     model_name: str,
-    kind: Literal["mse", "bg"],
+    kind: Kind,
     lr: float,
     patience: int,
     seed: int,
@@ -196,7 +210,7 @@ def train_once(
     ----------
     model_name : str
         The network: ``"deepesd"`` or ``"unet"``.
-    kind : {"mse", "bg"}
+    kind : {"mse", "mae", "logmse", "bg"}
         What the network outputs and which loss trains it: one map with mean
         squared error, or a Bernoulli-gamma distribution with its negative
         log-likelihood.
@@ -345,7 +359,11 @@ def reference_losses(fit: Period, val: Period) -> dict:
         all fitting days). Also ``monthly_mean_mae``, the mean absolute error
         of the first in mm/day, and ``monthly_bg_nll``, the negative
         log-likelihood of a fixed Bernoulli-gamma distribution for each cell
-        and calendar month (see `monthly_bg_nll`).
+        and calendar month (see `monthly_bg_nll`). And one reference for each
+        of the loss study's two losses: ``monthly_median_mae``, the mean
+        absolute error of the fitting years' median map for the day's month,
+        and ``monthly_log_mse``, the mean squared error on the log(1 + rain)
+        scale of the fitting years' mean of log(1 + rain) for the day's month.
     """
     # Climatology's single-value prediction for each early-stopping day.
     clim = fit_climatology(fit.y, fit.months)
@@ -356,11 +374,37 @@ def reference_losses(fit: Period, val: Period) -> dict:
     # One fixed map: the mean over every fitting day.
     all_days = ((fit.y.mean(dim=0) - val.y) ** 2).mean().item()
 
+    # The same two references for the other single-value losses, month by month.
+    # Running totals over the early-stopping days of each calendar month.
+    abs_total = 0.0
+    log_total = 0.0
+    for m in range(1, 13):
+        # This month's days in the fitting years, (D, H, W), and in the
+        # early-stopping years, (d, H, W).
+        fit_days = clim.members[m]
+        val_days = val.y[torch.from_numpy(val.months == m).to(val.y.device)]
+
+        # A month with no day to score, or none to learn from, adds nothing.
+        if len(val_days) == 0 or len(fit_days) == 0:
+            continue
+
+        # Absolute error is lowest at the median: each cell's median over the
+        # fitting years' days of this month, against every early-stopping day.
+        median_map = fit_days.quantile(0.5, dim=0)
+        abs_total += (median_map - val_days).abs().sum().item()
+
+        # Squared error on log(1 + rain) is lowest at the mean of the logarithms.
+        log_map = torch.log1p(fit_days).mean(dim=0)
+        log_total += ((log_map - torch.log1p(val_days)) ** 2).sum().item()
+
     return {
         "monthly_mean": monthly,
         "all_days_mean": all_days,
         "monthly_mean_mae": monthly_mae,
         "monthly_bg_nll": monthly_bg_nll(fit, val),
+        # Totals divided by the number of days and cells.
+        "monthly_median_mae": abs_total / val.y.numel(),
+        "monthly_log_mse": log_total / val.y.numel(),
     }
 
 
@@ -978,6 +1022,18 @@ def sweep_report(all_results: list[dict], final_runs: list[dict]) -> str:
             f"- one map, the mean of all fitting days: mean squared error "
             f"{refs['all_days_mean']:.2f} mm²",
         ]
+    if "mae" in kinds:
+        lines += [
+            "- the fitting years' median map for the day's month: mean absolute error "
+            f"{refs['monthly_median_mae']:.4f} mm/day",
+            "- the fitting years' mean map for the day's month: mean absolute error "
+            f"{refs['monthly_mean_mae']:.4f} mm/day",
+        ]
+    if "logmse" in kinds:
+        lines += [
+            "- the fitting years' mean of log(1 + rain) for the day's month: mean squared error "
+            f"on that scale {refs['monthly_log_mse']:.4f}",
+        ]
     if "bg" in kinds:
         lines += [
             "- the fitting years' mean map for the day's month: mean absolute error "
@@ -1100,9 +1156,11 @@ def main() -> None:
     run.add_argument("--model", choices=sorted(DEFAULT_LR), required=True)
     run.add_argument(
         "--kind",
-        choices=["mse", "bg"],
+        choices=KINDS,
         default="mse",
-        help="what the network outputs: one map (mse) or a Bernoulli-gamma distribution (bg)",
+        help="what the network outputs and its loss: one map trained with squared error (mse), "
+        "absolute error (mae) or squared error on log(1 + rain) (logmse), or a Bernoulli-gamma "
+        "distribution (bg)",
     )
     run.add_argument("--lrs", type=float, nargs="+", required=True, help="learning rates")
     run.add_argument("--patience", type=int, nargs="+", required=True, help="patience values")

@@ -18,6 +18,15 @@ from torch import nn
 from nzrain.data import COARSE_LAT, COARSE_LON, FINE_LAT, FINE_LON
 from nzrain.losses import bg_mean
 
+# The kinds of output a network can have, each trained with its own loss.
+# - "mse": one map, the rainfall, trained with squared error.
+# - "mae": one map, the rainfall, trained with absolute error.
+# - "logmse": one map, log(1 + rainfall), trained with squared error on that scale.
+# - "bg": three maps, the parameters of a Bernoulli-gamma distribution, trained
+#   with its negative log-likelihood.
+Kind = Literal["mse", "mae", "logmse", "bg"]
+KINDS: tuple[Kind, ...] = ("mse", "mae", "logmse", "bg")
+
 # The smallest value a network may give for the gamma distribution's shape and
 # scale. Both must be above 0, and the loss takes their logarithms, so a value
 # that came out as exactly 0 would stop training.
@@ -626,7 +635,7 @@ class UNet(nn.Module):
         return distribution_parameters(out)
 
 
-def build_model(name: str, kind: Literal["mse", "bg"] = "mse") -> nn.Module:
+def build_model(name: str, kind: Kind = "mse") -> nn.Module:
     """Make a new, untrained network from its name and its kind of output.
 
     Parameters
@@ -634,10 +643,12 @@ def build_model(name: str, kind: Literal["mse", "bg"] = "mse") -> nn.Module:
     name : str
         The network's name as used on the command line and in saved runs:
         ``"deepesd"`` or ``"unet"``.
-    kind : {"mse", "bg"}, default "mse"
-        What the network outputs. ``"mse"``: one value per cell, the rainfall.
+    kind : {"mse", "mae", "logmse", "bg"}, default "mse"
+        What the network outputs. ``"mse"`` and ``"mae"``: one value per cell,
+        the rainfall. ``"logmse"``: one value per cell, log(1 + rainfall).
         ``"bg"``: three values per cell, the parameters of a Bernoulli-gamma
-        distribution.
+        distribution. The first three build the same network; they differ in
+        the loss that trains it.
 
     Returns
     -------
@@ -650,10 +661,10 @@ def build_model(name: str, kind: Literal["mse", "bg"] = "mse") -> nn.Module:
         If the name is not a known network or the kind is not a known kind of
         output.
     """
-    # One output for rainfall itself, three for a distribution's parameters.
-    if kind not in ("mse", "bg"):
+    # Three outputs for a distribution's parameters, one for every other kind.
+    if kind not in KINDS:
         raise ValueError(f"Unknown kind of output: {kind!r}")
-    n_out = 1 if kind == "mse" else 3
+    n_out = 3 if kind == "bg" else 1
 
     if name == "deepesd":
         return DeepESD(n_out=n_out)
@@ -666,7 +677,7 @@ def build_model(name: str, kind: Literal["mse", "bg"] = "mse") -> nn.Module:
 
 def predict_rain(
     model: nn.Module,
-    kind: Literal["mse", "bg"],
+    kind: Kind,
     x: torch.Tensor,
     terrain: torch.Tensor | None,
     terrain64: torch.Tensor | None,
@@ -677,9 +688,10 @@ def predict_rain(
     ----------
     model : torch.nn.Module
         A trained network.
-    kind : {"mse", "bg"}
-        What the network's output means. ``"mse"``: one channel, the rainfall
-        itself (a network trained with mean squared error). ``"bg"``: three
+    kind : {"mse", "mae", "logmse", "bg"}
+        What the network's output means. ``"mse"`` and ``"mae"``: one channel,
+        the rainfall itself (a network trained with squared or with absolute
+        error). ``"logmse"``: one channel, log(1 + rainfall). ``"bg"``: three
         channels, the parameters of a Bernoulli-gamma distribution.
     x : torch.Tensor, shape (B, 15, 16, 16)
         Scaled inputs for B days.
@@ -693,7 +705,9 @@ def predict_rain(
     -------
     torch.Tensor, shape (B, 128, 128)
         Predicted rainfall, never negative. For ``"bg"`` it is the mean of the
-        predicted distribution.
+        predicted distribution. For ``"logmse"`` it is exp(output) - 1, which
+        undoes the logarithm; this is not the mean of the rain the network
+        expects (the mean of logarithms, turned back, lies below the mean).
     """
     # Remember whether the network was in training mode, to put it back at the end.
     was_training = model.training
@@ -706,16 +720,20 @@ def predict_rain(
     # gradients. Gradients are only needed to train; skipping them saves time
     # and memory.
     with torch.no_grad():
-        # Run the network: (B, 1, H, W) for "mse" or (B, 3, H, W) for "bg".
+        # Run the network: (B, 3, H, W) for "bg", (B, 1, H, W) for the others.
         out = model(x, terrain, terrain64)
 
-        if kind == "mse":
+        if kind == "bg":
+            # The mean of the predicted distribution: P(wet) x (1 mm + alpha x beta).
+            rain = bg_mean(out)
+        elif kind == "logmse":
+            # The output is log(1 + rain). `expm1` computes exp(z) - 1, which
+            # undoes it. An output below 0 would give negative rain: set it to 0.
+            rain = torch.expm1(out[:, 0]).clamp(min=0)
+        else:
             # Drop the channel axis with `[:, 0]`, and replace negative values by
             # 0, because rain cannot be negative.
             rain = out[:, 0].clamp(min=0)
-        else:
-            # The mean of the predicted distribution: P(wet) x (1 mm + alpha x beta).
-            rain = bg_mean(out)
 
     # Put the network back in the mode it was in.
     model.train(was_training)

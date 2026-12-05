@@ -25,7 +25,6 @@ import math
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 
 import torch
 import torch.nn.functional as F
@@ -33,7 +32,7 @@ from torch import nn
 
 from nzrain.data import Period, load_static, load_training_split
 from nzrain.losses import bernoulli_gamma_nll
-from nzrain.models import build_model
+from nzrain.models import KINDS, Kind, build_model
 from nzrain.runs import run_name, save_run, settings_that_differ
 
 # The learning rate each network uses, unless one is given on the command line.
@@ -63,6 +62,12 @@ DEFAULT_PATIENCE = {"deepesd": 15, "unet": 15}
 # because a patience of 15 would have ended two runs in five too soon.
 BG_SETTINGS = {"unet": {"lr": 3e-4}, "deepesd": {"lr": 1e-4, "patience": 30}}
 
+# The settings of the U-Net trained with absolute error (kind "mae") and with
+# squared error on log(1 + rain) (kind "logmse"), where they differ from its
+# squared-error settings. Each was chosen on the early-stopping years in a
+# comparison of its own (docs/loss_study.md).
+LOSS_STUDY_SETTINGS: dict[str, dict[str, dict]] = {"mae": {"unet": {}}, "logmse": {"unet": {}}}
+
 
 @dataclass
 class TrainConfig:
@@ -72,10 +77,13 @@ class TrainConfig:
     ----------
     model : str
         Name of the network, such as ``"deepesd"``. Recorded with the run.
-    kind : {"mse", "bg"}
+    kind : {"mse", "mae", "logmse", "bg"}
         What the network outputs and which loss trains it. ``"mse"``: one map,
-        trained with mean squared error. ``"bg"``: the three parameters of a
-        Bernoulli-gamma distribution, trained with its negative log-likelihood.
+        trained with mean squared error. ``"mae"``: one map, trained with mean
+        absolute error. ``"logmse"``: one map of log(1 + rainfall), trained
+        with mean squared error on that scale. ``"bg"``: the three parameters
+        of a Bernoulli-gamma distribution, trained with its negative
+        log-likelihood.
     lr : float
         Learning rate: the size of each nudge to the weights. Too large and
         training becomes unstable; too small and it is slow.
@@ -100,7 +108,7 @@ class TrainConfig:
     """
 
     model: str
-    kind: Literal["mse", "bg"]
+    kind: Kind
     lr: float
     batch_size: int = 32
     max_epochs: int = 300
@@ -128,16 +136,16 @@ class TrainResult:
     history: list[dict]
 
 
-def batch_loss(kind: Literal["mse", "bg"], out: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+def batch_loss(kind: Kind, out: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
     """Measure how wrong a network's output is on a batch of days, as one number.
 
     Parameters
     ----------
-    kind : {"mse", "bg"}
+    kind : {"mse", "mae", "logmse", "bg"}
         Which loss to use; see `TrainConfig`.
     out : torch.Tensor, shape (B, 1, H, W) or (B, 3, H, W)
-        The network's output for B days: one channel for ``"mse"``, three for
-        ``"bg"``.
+        The network's output for B days: three channels for ``"bg"``, one for
+        the other kinds.
     y : torch.Tensor, shape (B, H, W)
         The rainfall that fell on those days, in mm/day.
 
@@ -147,20 +155,45 @@ def batch_loss(kind: Literal["mse", "bg"], out: torch.Tensor, y: torch.Tensor) -
         The loss, averaged over every day and grid cell in the batch. Lower is
         better. It is connected to the network's weights, so gradients can be
         computed from it.
+
+    Raises
+    ------
+    ValueError
+        If the kind is not one of the four.
+
+    Notes
+    -----
+    The three single-value losses pull a prediction towards different numbers.
+    Squared error is lowest at the mean of the rain that can go with the
+    inputs; absolute error at its median; squared error on log(1 + rain) at the
+    mean of the logarithms, which turned back to mm lies below the mean.
     """
     if kind == "mse":
         # Mean squared error: the average of (predicted - observed) squared, in
         # mm squared. `out[:, 0]` drops the channel axis so the shapes match.
         return F.mse_loss(out[:, 0], y)
 
-    # Bernoulli-gamma: minus the average log-probability that the predicted
-    # distributions give to the rainfall that fell (see losses.py).
-    return bernoulli_gamma_nll(out, y)
+    if kind == "mae":
+        # Mean absolute error: the average of |predicted - observed|, in mm.
+        return F.l1_loss(out[:, 0], y)
+
+    if kind == "logmse":
+        # Mean squared error on another scale: the output is compared with
+        # log(1 + observed). `log1p` computes that; the 1 keeps a dry day at
+        # log(1) = 0 where log(0) would be minus infinity.
+        return F.mse_loss(out[:, 0], torch.log1p(y))
+
+    if kind == "bg":
+        # Bernoulli-gamma: minus the average log-probability that the predicted
+        # distributions give to the rainfall that fell (see losses.py).
+        return bernoulli_gamma_nll(out, y)
+
+    raise ValueError(f"Unknown kind of output: {kind!r}")
 
 
 def evaluate_loss(
     model: nn.Module,
-    kind: Literal["mse", "bg"],
+    kind: Kind,
     period: Period,
     terrain: torch.Tensor | None,
     terrain64: torch.Tensor | None,
@@ -175,7 +208,7 @@ def evaluate_loss(
     ----------
     model : torch.nn.Module
         The network to score.
-    kind : {"mse", "bg"}
+    kind : {"mse", "mae", "logmse", "bg"}
         Which loss to use; see `TrainConfig`.
     period : Period
         The days to score, on the same device as the network.
@@ -456,9 +489,10 @@ def usual_settings(model: str, kind: str) -> dict:
     model : str
         The network: ``"deepesd"`` or ``"unet"``.
     kind : str
-        What it outputs: ``"mse"`` (one map, trained with squared error) or
-        ``"bg"`` (a Bernoulli-gamma distribution, trained with its negative
-        log-likelihood).
+        What it outputs and how it is trained: ``"mse"`` (one map, squared
+        error), ``"mae"`` (one map, absolute error), ``"logmse"`` (one map,
+        squared error on log(1 + rain)) or ``"bg"`` (a Bernoulli-gamma
+        distribution, trained with its negative log-likelihood).
 
     Returns
     -------
@@ -466,7 +500,7 @@ def usual_settings(model: str, kind: str) -> dict:
         ``lr`` (the learning rate), ``patience`` (early stopping's patience,
         in epochs) and ``max_epochs`` (the limit on epochs). Each was chosen
         on the early-stopping years; the comments on `DEFAULT_LR`,
-        `DEFAULT_PATIENCE` and `BG_SETTINGS` say where.
+        `DEFAULT_PATIENCE`, `BG_SETTINGS` and `LOSS_STUDY_SETTINGS` say where.
 
     Examples
     --------
@@ -488,6 +522,10 @@ def usual_settings(model: str, kind: str) -> dict:
     if kind == "bg":
         settings.update(BG_SETTINGS.get(model, {}))
 
+    # So do those of a network trained with one of the loss study's two losses.
+    if kind in LOSS_STUDY_SETTINGS:
+        settings.update(LOSS_STUDY_SETTINGS[kind].get(model, {}))
+
     return settings
 
 
@@ -502,7 +540,7 @@ def main() -> None:
     # prints a help text for `--help`.
     parser = argparse.ArgumentParser(description="Train a network to downscale daily rainfall.")
     parser.add_argument("--model", choices=sorted(DEFAULT_LR), default="deepesd")
-    parser.add_argument("--kind", choices=["mse", "bg"], default="mse")
+    parser.add_argument("--kind", choices=KINDS, default="mse")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--lr", type=float, default=None, help="default: the model's usual value")
