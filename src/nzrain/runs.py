@@ -166,7 +166,8 @@ def settings_that_differ(run_dir: Path, cfg: "TrainConfig") -> list[str]:
     list of str
         The names of the settings whose saved value differs from the new one,
         in alphabetical order. Empty if the folder holds no run yet, or holds
-        one with the same settings (which a repeat of the run may replace).
+        one with the same settings (see `results_already_saved` for whether a
+        repeat of that run may replace it).
         The device is left out of the comparison: it says where the run was
         computed, not what was trained.
     """
@@ -180,6 +181,31 @@ def settings_that_differ(run_dir: Path, cfg: "TrainConfig") -> list[str]:
     new = asdict(cfg)
 
     return sorted(key for key in new if key != "device" and saved.get(key) != new[key])
+
+
+def results_already_saved(run_dir: Path) -> list[str]:
+    """List what a run's folder holds that a new training would leave out of step.
+
+    A run's weights, its scores and its saved predictions belong together: the
+    scores were computed from those weights. Training on the graphics card
+    does not give the same weights twice, so training a run again, even with
+    the same settings, would put new weights beside the old scores. The
+    training command uses this function to stop before that happens.
+
+    Parameters
+    ----------
+    run_dir : pathlib.Path
+        The folder the new run would be saved in.
+
+    Returns
+    -------
+    list of str
+        The paths, inside the folder, of the saved weights
+        (``checkpoints/best.pt``) and of the scores file (``scores.json``),
+        whichever of the two exist. Empty if the folder does not exist or
+        holds neither, as for a run whose training never finished.
+    """
+    return [name for name in ("checkpoints/best.pt", "scores.json") if (run_dir / name).exists()]
 
 
 def save_run(

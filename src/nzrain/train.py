@@ -15,9 +15,13 @@ never trains on. When that score has stopped improving, training stops, and the
 weights from the best epoch are kept ("early stopping").
 
 Usage:
-    uv run python -m nzrain.train --model unet --seed 0
-    uv run python -m nzrain.train --model deepesd --seed 0 --tag p15
-    uv run python -m nzrain.train --model deepesd --seed 0 --patience 5
+    uv run python -m nzrain.train --model unet --seed 0 --tag mine
+    uv run python -m nzrain.train --model unet --kind bg --seed 0 --tag mine
+    uv run python -m nzrain.train --model deepesd --seed 0 --patience 5 --tag short
+
+The tag gives a run a folder of its own. Without one, a run takes the folder
+of the saved run with the same network, kind of output and seed, and the
+command refuses to train over a run that already has weights or scores.
 """
 
 import argparse
@@ -33,7 +37,7 @@ from torch import nn
 from nzrain.data import Period, load_static, load_training_split
 from nzrain.losses import bernoulli_gamma_nll
 from nzrain.models import KINDS, Kind, build_model
-from nzrain.runs import run_name, save_run, settings_that_differ
+from nzrain.runs import results_already_saved, run_name, save_run, settings_that_differ
 
 # The learning rate each network uses, unless one is given on the command line.
 # DeepESD's was chosen on the early-stopping years from five candidates (see
@@ -71,6 +75,16 @@ LOSS_STUDY_SETTINGS: dict[str, dict[str, dict]] = {
     "mae": {"unet": {"lr": 1e-3, "patience": 30}},
     "logmse": {"unet": {"lr": 3e-3, "patience": 30}},
 }
+
+
+class LossNotFinite(RuntimeError):
+    """Say that training broke down: a loss became infinite or not a number.
+
+    It is a kind of ``RuntimeError``, so code that catches that still catches
+    this. It has a name of its own so that a comparison of settings can record
+    this one outcome as a failed run without also swallowing other errors,
+    such as the graphics card running out of memory.
+    """
 
 
 @dataclass
@@ -316,9 +330,10 @@ def train(
 
     Raises
     ------
-    RuntimeError
+    LossNotFinite
         If the loss stops being a finite number, which means training has broken
-        down (often because the learning rate is too high).
+        down (often because the learning rate is too high). It is a kind of
+        ``RuntimeError``.
 
     Notes
     -----
@@ -461,7 +476,7 @@ def train(
         # If a loss is infinite or NaN, the weights are ruined and no further
         # step can repair them. Stop with a clear message.
         if not (math.isfinite(fit_loss) and math.isfinite(val_loss)):
-            raise RuntimeError(f"The loss is not finite at epoch {epoch}; try a lower lr")
+            raise LossNotFinite(f"The loss is not finite at epoch {epoch}; try a lower lr")
 
         # Early stopping. Is this the lowest early-stopping loss so far?
         if val_loss < best_val:
@@ -533,12 +548,35 @@ def usual_settings(model: str, kind: str) -> dict:
     return settings
 
 
-def main() -> None:
-    """Train one network on the benchmark data, as asked on the command line.
+def default_device() -> str:
+    """Say where to compute when the command line does not.
 
-    Reads the settings from the command line, loads the data, trains, and saves
-    the run's record under ``runs/<model>-<kind>-seed<seed>/`` (with the tag
-    before the seed, if one is given: see `nzrain.runs.run_name`).
+    Returns
+    -------
+    str
+        ``"cuda"`` if this machine has a graphics card that PyTorch can use,
+        and ``"cpu"`` (the processor) otherwise. So the same commands run on
+        a machine without a card, only more slowly.
+    """
+    return "cuda" if torch.cuda.is_available() else "cpu"
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Read the training command's options.
+
+    Parameters
+    ----------
+    argv : list of str, optional
+        The words after the command. By default, those the program was
+        started with.
+
+    Returns
+    -------
+    argparse.Namespace
+        The options as attributes: ``model``, ``kind``, ``seed``, ``device``,
+        ``lr``, ``max_epochs``, ``patience``, ``tag``, ``data_dir`` and
+        ``runs_dir``. The learning rate, the patience and the limit on epochs
+        are ``None`` unless given, which stands for the network's usual value.
     """
     # Describe the command-line options. `argparse` reads them, checks them and
     # prints a help text for `--help`.
@@ -546,7 +584,11 @@ def main() -> None:
     parser.add_argument("--model", choices=sorted(DEFAULT_LR), default="deepesd")
     parser.add_argument("--kind", choices=KINDS, default="mse")
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--device", default="cuda")
+    parser.add_argument(
+        "--device",
+        default=default_device(),
+        help="cuda or cpu (default: the graphics card if there is one, else the processor)",
+    )
     parser.add_argument("--lr", type=float, default=None, help="default: the model's usual value")
 
     # The two limits on how long training runs. Both depend on the network and
@@ -572,18 +614,18 @@ def main() -> None:
         "--data-dir", type=Path, default=Path.home() / "data/cordex-ml-bench/NZ_domain"
     )
     parser.add_argument("--runs-dir", type=Path, default=Path("runs"))
-    args = parser.parse_args()
+    return parser.parse_args(argv)
 
-    # Seed PyTorch's global random numbers. They set the network's starting
-    # weights, so the same seed gives the same starting point.
-    torch.manual_seed(args.seed)
 
-    # Load the fitting and early-stopping years (scaled), and the terrain.
-    fit, val, _ = load_training_split(args.data_dir)
-    terrain, terrain64, _ = load_static(args.data_dir)
+def main() -> None:
+    """Train one network on the benchmark data, as asked on the command line.
 
-    # Build the network with its random starting weights.
-    model = build_model(args.model, args.kind)
+    Reads the settings from the command line, checks that the run's folder is
+    free, loads the data, trains, and saves the run's record under
+    ``runs/<model>-<kind>-seed<seed>/`` (with the tag before the seed, if one
+    is given: see `nzrain.runs.run_name`).
+    """
+    args = parse_args()
 
     # The settings of this run. The learning rate, the patience and the limit
     # on epochs are the ones given on the command line, or else the usual ones
@@ -602,19 +644,44 @@ def main() -> None:
         device=args.device,
     )
 
-    # The run's folder. Worked out before training, so that a tag that cannot
-    # be used stops the run now and not after the training is done.
+    # The run's folder. Worked out and checked before anything is loaded, so
+    # that a folder that cannot be used stops the run now and not after the
+    # training is done.
     run_dir = args.runs_dir / run_name(args.model, args.kind, args.seed, args.tag)
 
     # Refuse to replace a saved run that was trained with other settings: its
-    # record would be lost, and its scores would no longer belong to the
-    # weights beside them. A repeat with the same settings may replace it.
+    # record would be lost.
     different = settings_that_differ(run_dir, cfg)
     if different:
         raise SystemExit(
             f"{run_dir} already holds a run with a different {', '.join(different)}. "
             "Give this run a --tag so that it gets a folder of its own, or delete that folder."
         )
+
+    # Refuse to train over a run that already has weights or scores, even with
+    # the same settings. Training on the card does not give the same weights
+    # twice, so new weights would sit beside scores (and saved predictions)
+    # that were made from the old ones.
+    found = results_already_saved(run_dir)
+    if found:
+        raise SystemExit(
+            f"{run_dir} already holds a trained run ({', '.join(found)}). Training again "
+            "would leave its scores and saved predictions beside other weights. Give this "
+            "run a --tag so that it gets a folder of its own. To train this very run again, "
+            "first remove that folder and the run's folder of saved predictions "
+            "(see --outputs-dir of scripts/evaluate.py)."
+        )
+
+    # Seed PyTorch's global random numbers. They set the network's starting
+    # weights, so the same seed gives the same starting point.
+    torch.manual_seed(args.seed)
+
+    # Load the fitting and early-stopping years (scaled), and the terrain.
+    fit, val, _ = load_training_split(args.data_dir)
+    terrain, terrain64, _ = load_static(args.data_dir)
+
+    # Build the network with its random starting weights.
+    model = build_model(args.model, args.kind)
 
     # Train, timing the whole run.
     started = time.perf_counter()
