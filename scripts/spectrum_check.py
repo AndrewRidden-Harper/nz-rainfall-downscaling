@@ -137,6 +137,28 @@ def band_summary(differences: np.ndarray) -> dict:
     return summary
 
 
+def draws_name(run_name: str) -> str:
+    """Name the row of a run's map of single random draws.
+
+    Parameters
+    ----------
+    run_name : str
+        The run's name, such as ``"unet-bg-seed3"``.
+
+    Returns
+    -------
+    str
+        The name with ``-draws`` put before the seed, so that the rows of one
+        network's draws are grouped as a model of their own.
+
+    Examples
+    --------
+    >>> draws_name("unet-bg-seed3")
+    'unet-bg-draws-seed3'
+    """
+    return re.sub(r"(-seed\d+)$", r"-draws\1", run_name)
+
+
 def report(rows: list[dict], years_text: str, commit: str) -> str:
     """Write the results as a short Markdown document.
 
@@ -271,8 +293,8 @@ def main() -> None:
             if not path.exists():
                 continue
             draw = torch.load(path)[keep].numpy()
-            name = re.sub(r"(-seed\d+)$", r"-draws\1", run.name)
-            rows.append({"name": name, **band_summary(ring_differences(truth, draw))})
+            summary = band_summary(ring_differences(truth, draw))
+            rows.append({"name": draws_name(run.name), **summary})
 
     # Show the table and save it.
     text = report(rows, label.replace("_", " to "), git_commit())

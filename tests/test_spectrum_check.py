@@ -104,3 +104,34 @@ def test_the_breakdown_adds_up_to_the_benchmark_ralsd():
     # scales almost untouched.
     assert summary["under 2 cells"]["mean_db"] < -3.0
     assert abs(summary["over 16 cells"]["mean_db"]) < 0.5
+
+
+def test_report_keeps_maps_of_draws_apart_and_says_what_they_are():
+    """Check that rows made from maps of single draws form a group of their own.
+
+    Two runs of one network, each with a row for its mean prediction and a row
+    for its map of draws. The report must give the predictions and the draws
+    one mean row each, and add the note that explains what a map of draws is.
+    """
+    script = load_script()
+
+    def row(name: str, db: float) -> dict:
+        """Make a run's summary with the same difference at every ring."""
+        return {"name": name, **script.band_summary(np.full(90, db))}
+
+    rows = [
+        row("net-bg-seed0", -2.0),
+        row("net-bg-seed1", -4.0),
+        row(script.draws_name("net-bg-seed0"), 6.0),
+        row(script.draws_name("net-bg-seed1"), 8.0),
+    ]
+    text = script.report(rows, "1979 to 1980", "abc")
+
+    # One bold row per group: RALSD is the mean of the squares, (4 + 16) / 2
+    # and (36 + 64) / 2.
+    assert "| **net-bg: mean of 2 runs** | 10.0 |" in text
+    assert "| **net-bg-draws: mean of 2 runs** | 50.0 |" in text
+
+    # The note on draws is there, and only when there are such rows.
+    assert "the cells drawn independently" in text
+    assert "the cells drawn independently" not in script.report(rows[:2], "1979 to 1980", "abc")

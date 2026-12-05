@@ -219,8 +219,9 @@ def report(results: dict) -> str:
     ]
 
     for n in numbers:
+        # Leave out a number of draws that not every run was measured at.
         group = [r for run in by_run.values() for r in run if r["n_draws"] == n]
-        if not group:
+        if len(group) < len(by_run):
             continue
         cells = [str(n)]
         for area in AREAS:
@@ -298,6 +299,13 @@ def main() -> None:
     )
     parser.add_argument("--draws", type=int, nargs="+", default=[10, 25, 50, 100, 200, 500, 1000])
     parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2, 3, 4])
+    parser.add_argument(
+        "--draws-all-runs",
+        type=int,
+        nargs="+",
+        default=None,
+        help="numbers of draws for the runs after the first (default: the same as --draws)",
+    )
     parser.add_argument("--device", default="cuda")
     parser.add_argument(
         "--data-dir", type=Path, default=Path.home() / "data/cordex-ml-bench/NZ_domain"
@@ -355,8 +363,10 @@ def main() -> None:
             by_run[run.name] = [r for r in by_seed if r["seed"] == args.seeds[0]]
             continue
 
-        # The other runs: every number of draws with the first seed.
-        by_run[run.name] = [measure(params, period, land, n, args.seeds[0]) for n in args.draws]
+        # The other runs: the first seed only, at every number of draws or at
+        # the shorter list given for them.
+        numbers = args.draws if args.draws_all_runs is None else args.draws_all_runs
+        by_run[run.name] = [measure(params, period, land, n, args.seeds[0]) for n in numbers]
         print(f"{run.name}: done", flush=True)
 
     results = {
