@@ -15,9 +15,9 @@ never trains on. When that score has stopped improving, training stops, and the
 weights from the best epoch are kept ("early stopping").
 
 Usage:
-    uv run python -m nzrain.train --model deepesd --seed 0
     uv run python -m nzrain.train --model unet --seed 0
-    uv run python -m nzrain.train --model deepesd --seed 0 --patience 15 --tag p15
+    uv run python -m nzrain.train --model deepesd --seed 0 --tag p15
+    uv run python -m nzrain.train --model deepesd --seed 0 --patience 5
 """
 
 import argparse
@@ -34,7 +34,7 @@ from torch import nn
 from nzrain.data import Period, load_static, load_training_split
 from nzrain.losses import bernoulli_gamma_nll
 from nzrain.models import build_model
-from nzrain.runs import run_name, save_run
+from nzrain.runs import run_name, save_run, settings_that_differ
 
 # The learning rate each network uses, unless one is given on the command line.
 # DeepESD's was chosen on the early-stopping years from five candidates (see
@@ -45,11 +45,11 @@ DEFAULT_LR = {"deepesd": 3e-4, "unet": 1e-3}
 
 # Early stopping's patience for each network, unless one is given on the
 # command line: the number of epochs in a row without a new lowest loss on the
-# early-stopping years after which training ends. DeepESD's runs were trained
-# and scored with 5 before the two values were compared. The U-Net's 15 was
-# chosen on the early-stopping years from 5, 15 and 30 (docs/unet_sweep.md),
-# where the same comparison showed that 5 ends DeepESD's runs too soon.
-DEFAULT_PATIENCE = {"deepesd": 5, "unet": 15}
+# early-stopping years after which training ends. Both values were chosen on
+# the early-stopping years from 5, 15 and 30 (docs/unet_sweep.md). DeepESD's
+# first runs were trained with 5, which that comparison showed ends its runs
+# too soon; they are kept, and are reproduced with `--patience 5`.
+DEFAULT_PATIENCE = {"deepesd": 15, "unet": 15}
 
 
 @dataclass
@@ -72,7 +72,7 @@ class TrainConfig:
     max_epochs : int, default 300
         The most passes through the fitting days that training may make. It is
         set high enough that early stopping, not this limit, ends a run.
-    patience : int, default 5
+    patience : int, default 15
         Stop after this many epochs in a row without a new lowest loss on the
         early-stopping years. The command line does not use this default: it
         uses each network's own value from `DEFAULT_PATIENCE`.
@@ -92,7 +92,7 @@ class TrainConfig:
     lr: float
     batch_size: int = 32
     max_epochs: int = 300
-    patience: int = 5
+    patience: int = 15
     clip_norm: float = 1.0
     seed: int = 0
     device: str = "cuda"
@@ -506,6 +506,16 @@ def main() -> None:
     # The run's folder. Worked out before training, so that a tag that cannot
     # be used stops the run now and not after the training is done.
     run_dir = args.runs_dir / run_name(args.model, args.kind, args.seed, args.tag)
+
+    # Refuse to replace a saved run that was trained with other settings: its
+    # record would be lost, and its scores would no longer belong to the
+    # weights beside them. A repeat with the same settings may replace it.
+    different = settings_that_differ(run_dir, cfg)
+    if different:
+        raise SystemExit(
+            f"{run_dir} already holds a run with a different {', '.join(different)}. "
+            "Give this run a --tag so that it gets a folder of its own, or delete that folder."
+        )
 
     # Train, timing the whole run.
     started = time.perf_counter()

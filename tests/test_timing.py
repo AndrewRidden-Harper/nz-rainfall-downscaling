@@ -65,7 +65,7 @@ def test_time_training_does_not_change_the_settings(tiny_data_dir):
     # The original settings are untouched.
     assert cfg.device == "cuda"
     assert cfg.max_epochs == 300
-    assert cfg.patience == 5
+    assert cfg.patience == 15
 
 
 def test_processor_name_is_a_non_empty_string():

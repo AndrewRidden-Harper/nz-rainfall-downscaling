@@ -6,7 +6,7 @@ import json
 import pytest
 import torch
 
-from nzrain.runs import run_name, save_run, save_scores
+from nzrain.runs import run_name, save_run, save_scores, settings_that_differ
 from nzrain.train import TrainConfig
 
 
@@ -125,3 +125,30 @@ def test_run_name_keeps_tagged_runs_apart():
     for bad in ("p-15", "p 15", "P15", ""):
         with pytest.raises(ValueError):
             run_name("deepesd", "mse", 0, tag=bad)
+
+
+def test_settings_that_differ_from_a_saved_run(tmp_path):
+    """Check that a saved run is compared with new settings, setting by setting.
+
+    The training command uses this to refuse to replace a run's record with
+    that of a run trained differently.
+    """
+    one_epoch = [{"epoch": 1, "fit_loss": 40.0, "val_loss": 42.0, "seconds": 1.5}]
+
+    # An empty folder holds no run, so nothing differs.
+    cfg = TrainConfig(model="deepesd", kind="mse", lr=3e-4, patience=5, seed=0)
+    assert settings_that_differ(tmp_path, cfg) == []
+
+    # Save a run, then ask again with the same settings: still nothing.
+    save_run(tmp_path, cfg, one_epoch, None)
+    assert settings_that_differ(tmp_path, cfg) == []
+
+    # The device says where the run was computed, not what was trained.
+    on_processor = TrainConfig(
+        model="deepesd", kind="mse", lr=3e-4, patience=5, seed=0, device="cpu"
+    )
+    assert settings_that_differ(tmp_path, on_processor) == []
+
+    # A different patience and learning rate are both named, in alphabetical order.
+    changed = TrainConfig(model="deepesd", kind="mse", lr=1e-3, patience=15, seed=0)
+    assert settings_that_differ(tmp_path, changed) == ["lr", "patience"]

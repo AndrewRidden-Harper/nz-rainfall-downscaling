@@ -296,4 +296,7 @@ def test_every_network_has_its_usual_settings():
     # The values chosen on the early-stopping years (docs/lr_sweep.md and
     # docs/unet_sweep.md).
     assert DEFAULT_LR == {"deepesd": 3e-4, "unet": 1e-3}
-    assert DEFAULT_PATIENCE == {"deepesd": 5, "unet": 15}
+    assert DEFAULT_PATIENCE == {"deepesd": 15, "unet": 15}
+
+    # Settings built without a patience get the same value.
+    assert TrainConfig(model="unet", kind="mse", lr=1e-3).patience == 15

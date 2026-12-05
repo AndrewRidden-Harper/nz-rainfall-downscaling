@@ -114,6 +114,42 @@ def git_commit() -> str:
     return commit + ("-dirty" if changed else "")
 
 
+def settings_that_differ(run_dir: Path, cfg: "TrainConfig") -> list[str]:
+    """Compare new settings with those of the run already saved in a folder.
+
+    A run's folder is named after its network, its kind of output and its
+    seed. Two runs with the same three but, say, a different learning rate
+    would get the same folder, and the second would replace the first's
+    record. This function finds that case before it happens.
+
+    Parameters
+    ----------
+    run_dir : pathlib.Path
+        The folder the new run would be saved in.
+    cfg : TrainConfig
+        The new run's settings.
+
+    Returns
+    -------
+    list of str
+        The names of the settings whose saved value differs from the new one,
+        in alphabetical order. Empty if the folder holds no run yet, or holds
+        one with the same settings (which a repeat of the run may replace).
+        The device is left out of the comparison: it says where the run was
+        computed, not what was trained.
+    """
+    # No saved run: nothing to differ from.
+    path = run_dir / "config.json"
+    if not path.exists():
+        return []
+
+    # The saved settings and the new ones, as plain dictionaries.
+    saved = json.loads(path.read_text())
+    new = asdict(cfg)
+
+    return sorted(key for key in new if key != "device" and saved.get(key) != new[key])
+
+
 def save_run(
     run_dir: Path,
     cfg: "TrainConfig",
