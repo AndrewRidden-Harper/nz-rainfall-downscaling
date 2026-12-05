@@ -625,6 +625,8 @@ Each set of scores records the Git commit of the code that made it. Thirty of th
 
 The first runs, their records and their scores are unchanged in the repository. Their results follow as they were first reported.
 
+The training record of `deepesd-mse-seed2` carries a `-dirty` mark, and which tracked file differed when the run began is not recorded: trained again from the committed code on 5 December 2026, the same settings and seed matched the saved run to six figures in the first epoch and then diverged (113 epochs and a lowest loss of 28.48, against 62 and 30.52), as repeats of a seed on the graphics card do (`docs/lr_sweep.md`), so the repeat cannot show whether the code differed.
+
 ### Training runs
 
 | Run | Learning rate | Epochs run | Best epoch | Lowest early-stopping loss | Seconds |
