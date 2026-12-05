@@ -18,6 +18,8 @@ The four networks form a two-by-two: DeepESD and the U-Net, each trained with sq
 
 **DeepESD was trained twice, and this section reports the second set of runs.** Its first 10 runs stopped with a patience of 5 and were scored on the test years. A comparison made afterwards on the early-stopping years showed that this ended the runs too soon, so the network was trained again with a patience of 15 and scored once more. The first runs are kept and are reported in full under "The first DeepESD runs, with patience 5" below, with the difference between the two sets.
 
+**The Bernoulli-gamma U-Net has a second set of runs too, at the other setting its rule could have given.** The set in this section is the one the rule chose, at learning rate 3e-4. Ten more runs at 1e-3 were trained and scored afterwards, on terms fixed beforehand, and are reported in full under "The Bernoulli-gamma U-Net at learning rate 1e-3" below. They change none of the comparisons here.
+
 **The Bernoulli-gamma U-Net was also trained twice, and only its second set of runs was scored on the test years.** Its first 10 runs used a learning rate of 3e-3, the setting first chosen on the early-stopping years. One of the ten failed: its network predicts the same distribution every day. By the rule for choosing settings, a failed run moves the choice away from that learning rate, and the network was trained 10 more times at 3e-4. The first runs are kept and were scored on the early-stopping years only; finding 23 below gives their numbers, and `docs/unet_bg_sweep.md` sets out what happened in order.
 
 No setting of any network was changed because of a test-year score.
@@ -324,7 +326,7 @@ Over land the three steps are 0.000, −0.084 and −0.749 of a gain of 0.833, s
 
 - **The setting chosen first failed in one run of ten.** At learning rate 3e-3 the run from seed 6 predicts the same distribution every day. On the early-stopping years its CRPS is 2.668 mm/day, worse than climatology's ensemble (2.585), a skill of −0.03. The setting was dropped for 3e-4 by the rule set beforehand; the next section gives the order of events.
 - **The cautious choice probably cost a little.** On the early-stopping years the nine working runs at 3e-3 have a CRPS of 1.454 mm/day (standard deviation 0.014) and the ten final runs at 3e-4 have 1.474 (0.009). The gap of 0.020 is 1.4 times the larger standard deviation. Two years are too few to resample, so it has no interval. No run at 3e-3 was scored on the test years, so what the gap would be there is not known.
-- **Learning rate 1e-3 was not trained as a final model.** It is the other reading of the rule (next section).
+- **Learning rate 1e-3, the other reading of the rule, was trained afterwards as a second final model.** By the written rule its ten runs are no different from the 3e-4 set on any score ("The Bernoulli-gamma U-Net at learning rate 1e-3" below).
 - **No drawn map is a rain field**, and nothing here produces a map with both heavy rain and the structure of rain (finding 19). The 95th percentile in the figure below is taken cell by cell: the values of neighbouring cells would not occur together.
 - **Calibration is checked by one average only** (finding 20).
 - **Why the mean is drier than the built-in part explains, why the runs disagree about it, and why the run from seed 6 failed** were not looked into.
@@ -411,8 +413,8 @@ Land only:
   2. In the comparison no run failed, and the lowest mean was at 3e-3 with patience 30: 1.2452, against 1.2463 at 1e-3 and 1.2488 at 3e-4. The three are within the spread between seeds (0.0044 to 0.0084). So 3e-3 with patience 30 was chosen first.
   3. The network was trained 10 times at that setting. Nine runs reached 1.2368 to 1.2501 (mean 1.2432). The run from seed 6 ended at 1.7040 and predicts the same distribution every day.
   4. With a failed run at 3e-3, the second part of the rule applies. 1e-3 and 3e-4 are within the spread between seeds, and 3e-4 is the further from 3e-3, so the learning rate was set to 3e-4, with patience 15 (at 3e-4, patience 15 and 30 gave the same runs). DeepESD's learning rate had been chosen in the same way for the same reason.
-  5. Ten new runs at 3e-4 are the final model, and the only runs of this network scored on 1981 to 2000. Their lowest loss on the early-stopping years averages 1.2492, and none failed.
-- **What that choice leaves open.** 3e-4 had the highest mean loss of the three learning rates in the comparison, by less than the spread between seeds, and the nine working runs at 3e-3 are a little better on the early-stopping years than the final runs (finding 23). There is another reading of the rule: stop at the lowest mean among the settings with no failed run, which is 1e-3 with patience 15, the U-Net's own setting. That reading was not taken, and 1e-3 was not trained as a final model. Five runs without a failure, which is what 1e-3 has, did not show the failure at 3e-3 either.
+  5. Ten new runs at 3e-4 are the final model of the tables above. A second set, at 1e-3, was trained and scored afterwards and is reported in a section of its own below. Their lowest loss on the early-stopping years averages 1.2492, and none failed.
+- **What that choice leaves open.** 3e-4 had the highest mean loss of the three learning rates in the comparison, by less than the spread between seeds, and the nine working runs at 3e-3 are a little better on the early-stopping years than the final runs (finding 23). There is another reading of the rule: stop at the lowest mean among the settings with no failed run, which is 1e-3 with patience 15, the U-Net's own setting. That reading was not taken for the tables above. It was trained afterwards as a second final model, on terms fixed before the runs existed (`docs/design.md`): ten runs at 1e-3 with patience 15, none of which failed, so that 15 runs at 1e-3 have now been trained without a failure. By the written rule that set is no different from the 3e-4 set on any score ("The Bernoulli-gamma U-Net at learning rate 1e-3" below).
 - **The Bernoulli-gamma DeepESD's settings were chosen for caution too, and they differ from DeepESD's.** In its comparison the lowest mean loss was at learning rate 3e-4 (1.2994), and runs gave the same output every day at 1e-3, 3e-3 and 1e-2. 1e-4 (1.3005) is within the spread between seeds of 3e-4 and further from the failed runs, so the rule took it. At 1e-4 a patience of 15 would have ended two runs in five before their lowest loss, so the patience is 30 (`docs/deepesd_bg_sweep.md`). The ten final runs reached 1.2994 on the early-stopping years and none failed. So DeepESD's two versions differ in the loss, the learning rate and the patience, and the Bernoulli-gamma DeepESD is the one network here that does not stop with a patience of 15. With 15 its loss on the early-stopping years would have been about 0.0015 higher in the comparison; what that would do to its scores was not tested.
 
 ### Cost
@@ -666,3 +668,110 @@ uv run python scripts/summarise.py --period test_hist \
 # Their figures.
 uv run python scripts/figures.py --period test_hist --runs runs/deepesd-mse-seed0
 ```
+
+## The Bernoulli-gamma U-Net at learning rate 1e-3: the other reading of the rule
+
+### What was done, and why
+
+The rule for choosing settings can be read in two ways for the Bernoulli-gamma U-Net ("What the choice of settings can and cannot explain" above). After a run failed at 3e-3, the reading that was taken looks at the two learning rates left, finds them within the spread between seeds, and takes the one further from the failed run: 3e-4. The other reading stops at the lowest mean among the settings at which no run failed: 1e-3. The ten runs at 3e-4 are the final model in the tables and findings above.
+
+On 5 December 2026 the network was trained ten more times at 1e-3, with the same patience of 15 and limit of 300 epochs, to see what the other reading would have given. The terms were written into `docs/design.md` before any of these runs existed:
+
+- the set is trained and scored whatever it shows, on the early-stopping years and then once on 1981 to 2000, as a second final model of this network, and a run that fails is kept and reported;
+- both sets are reported in full;
+- the 3e-4 set stays the one in the main tables and in every comparison with another model, and nothing is chosen between the two sets on a test-year score.
+
+The scoring is the same as for the 3e-4 set: the mean of each distribution for the single-value scores, CRPS from 1,000 draws with seed 0, the five maps of draws and the wet-day check.
+
+### Training runs
+
+| Run | Learning rate | Patience | Epochs run | Best epoch | Lowest early-stopping loss | Seconds |
+|---|---|---|---|---|---|---|
+| unet-bg-lr1e3-seed0 | 1e-03 | 15 | 33 | 18 | 1.2473 | 79.0 |
+| unet-bg-lr1e3-seed1 | 1e-03 | 15 | 30 | 15 | 1.2464 | 71.4 |
+| unet-bg-lr1e3-seed2 | 1e-03 | 15 | 31 | 16 | 1.2505 | 73.0 |
+| unet-bg-lr1e3-seed3 | 1e-03 | 15 | 36 | 21 | 1.2429 | 84.4 |
+| unet-bg-lr1e3-seed4 | 1e-03 | 15 | 36 | 21 | 1.2464 | 84.9 |
+| unet-bg-lr1e3-seed5 | 1e-03 | 15 | 33 | 18 | 1.2426 | 77.9 |
+| unet-bg-lr1e3-seed6 | 1e-03 | 15 | 33 | 18 | 1.2441 | 78.2 |
+| unet-bg-lr1e3-seed7 | 1e-03 | 15 | 30 | 15 | 1.2459 | 71.4 |
+| unet-bg-lr1e3-seed8 | 1e-03 | 15 | 36 | 21 | 1.2431 | 84.6 |
+| unet-bg-lr1e3-seed9 | 1e-03 | 15 | 30 | 15 | 1.2466 | 71.1 |
+
+No run failed, and none came near the limit: the runs took 30 to 36 epochs, 13 minutes in all. Their lowest loss on the early-stopping years is 1.2426 to 1.2505 (mean 1.2456), against 1.2463 for the five runs at 1e-3 in the comparison of settings and 1.2492 for the ten runs at 3e-4. With the five of the comparison, 15 runs at 1e-3 have now been trained without a failure. On the early-stopping years the CRPS is 1.467 mm/day (standard deviation over runs 0.012), against 1.474 (0.009) for the 3e-4 set.
+
+### Scores on 1981 to 2000
+
+Each difference is the 1e-3 set minus the 3e-4 set, with a 95% interval from the same resampled years for both (10,000 resamples of the 20 years); the Wasserstein distance, RALSD and the two wet-day rows have no interval. The last column is the size of the difference divided by the larger of the two standard deviations over runs. Lower is better for every score except the skill; a bias nearer zero is better.
+
+Whole domain:
+
+| Score | 3e-4 (the rule's set), mean of 10 runs | SD over runs | 1e-3, mean of 10 runs | SD over runs | 1e-3 minus 3e-4 | Gap as a share of the larger SD |
+|---|---|---|---|---|---|---|
+| CRPS (mm/day) | 1.477 | 0.0090 | 1.472 | 0.0116 | −0.005 [−0.006, −0.004] | 0.46 |
+| CRPS skill against climatology | 0.432 | 0.0035 | 0.434 | 0.0044 | 0.002 [0.002, 0.002] | 0.46 |
+| MAE of the mean (mm/day) | 2.037 | 0.0344 | 2.036 | 0.0546 | −0.001 [−0.003, 0.002] | 0.01 |
+| MAE of the median (mm/day) | 1.984 | 0.0123 | 1.978 | 0.0148 | −0.006 | 0.40 |
+| RMSE of the mean (mm/day) | 5.183 | 0.0301 | 5.172 | 0.0471 | −0.011 [−0.016, −0.005] | 0.24 |
+| Bias of mean rainfall (mm/day) | −0.200 | 0.1534 | −0.144 | 0.1763 | 0.056 [0.050, 0.063] | 0.32 |
+| Mean absolute bias of mean rainfall (mm/day) | 0.285 | 0.0857 | 0.262 | 0.0721 | −0.023 [−0.027, −0.018] | 0.27 |
+| Bias of SDII, from the mean (mm/day) | −1.593 | 0.3112 | −1.409 | 0.4394 | 0.184 [0.170, 0.198] | 0.42 |
+| Mean absolute bias of SDII, from the mean (mm/day) | 1.599 | 0.3059 | 1.426 | 0.4035 | −0.173 [−0.185, −0.158] | 0.43 |
+| Bias of Rx1day, from the mean (mm) | −24.12 | 2.732 | −21.71 | 3.618 | 2.41 [2.04, 2.79] | 0.67 |
+| Mean absolute bias of Rx1day, from the mean (mm) | 24.13 | 2.720 | 21.77 | 3.517 | −2.35 [−2.65, −1.94] | 0.67 |
+| Wasserstein distance of the mean (mm/day) | 0.615 | 0.0644 | 0.590 | 0.0677 | −0.025 | 0.37 |
+| RALSD of the mean (dB²) | 94.1 | 25.71 | 91.9 | 17.77 | −2.2 | 0.08 |
+| Mean predicted chance of more than 1 mm | 0.355 | 0.0065 | 0.353 | 0.0079 | −0.002 | 0.25 |
+| Mean absolute difference from the share of wet days, cell by cell | 0.014 | 0.0014 | 0.013 | 0.0018 | −0.001 | 0.53 |
+| One draw per cell: MAE (mm/day) | 2.815 | 0.0720 | 2.828 | 0.0907 | 0.014 [0.011, 0.017] | 0.15 |
+| One draw per cell: bias of SDII (mm/day) | −0.196 | 0.3817 | 0.031 | 0.5420 | 0.227 [0.211, 0.244] | 0.42 |
+| One draw per cell: bias of Rx1day (mm) | −2.61 | 3.532 | −0.39 | 5.444 | 2.21 [1.94, 2.48] | 0.41 |
+
+Land only:
+
+| Score | 3e-4 (the rule's set), mean of 10 runs | SD over runs | 1e-3, mean of 10 runs | SD over runs | 1e-3 minus 3e-4 | Gap as a share of the larger SD |
+|---|---|---|---|---|---|---|
+| CRPS (mm/day) | 2.073 | 0.0372 | 2.051 | 0.0284 | −0.022 [−0.024, −0.020] | 0.59 |
+| CRPS skill against climatology | 0.481 | 0.0093 | 0.487 | 0.0071 | 0.005 [0.005, 0.006] | 0.59 |
+| MAE of the mean (mm/day) | 2.906 | 0.0574 | 2.882 | 0.0760 | −0.024 [−0.029, −0.019] | 0.32 |
+| MAE of the median (mm/day) | 2.822 | 0.0517 | 2.793 | 0.0408 | −0.029 | 0.56 |
+| RMSE of the mean (mm/day) | 6.589 | 0.1011 | 6.539 | 0.0886 | −0.050 [−0.061, −0.040] | 0.50 |
+| Bias of mean rainfall (mm/day) | −0.273 | 0.3119 | −0.223 | 0.3208 | 0.049 [0.037, 0.062] | 0.15 |
+| Mean absolute bias of mean rainfall (mm/day) | 0.563 | 0.1251 | 0.527 | 0.0788 | −0.036 [−0.043, −0.029] | 0.29 |
+| Bias of SDII, from the mean (mm/day) | −2.204 | 0.4333 | −2.009 | 0.5607 | 0.195 [0.173, 0.221] | 0.35 |
+| Mean absolute bias of SDII, from the mean (mm/day) | 2.240 | 0.4015 | 2.045 | 0.4930 | −0.195 [−0.218, −0.173] | 0.40 |
+| Bias of Rx1day, from the mean (mm) | −29.17 | 3.913 | −26.12 | 4.425 | 3.05 [2.55, 3.57] | 0.69 |
+| Mean absolute bias of Rx1day, from the mean (mm) | 29.22 | 3.864 | 26.38 | 4.101 | −2.83 [−3.26, −2.25] | 0.69 |
+| Wasserstein distance of the mean (mm/day) | 0.925 | 0.1600 | 0.899 | 0.1420 | −0.026 | 0.16 |
+| Mean predicted chance of more than 1 mm | 0.432 | 0.0122 | 0.430 | 0.0125 | −0.002 | 0.16 |
+| Mean absolute difference from the share of wet days, cell by cell | 0.025 | 0.0028 | 0.024 | 0.0033 | −0.001 | 0.42 |
+| One draw per cell: MAE (mm/day) | 4.007 | 0.1091 | 3.991 | 0.1322 | −0.016 [−0.021, −0.010] | 0.12 |
+| One draw per cell: bias of SDII (mm/day) | −0.412 | 0.5247 | −0.193 | 0.6878 | 0.218 [0.195, 0.245] | 0.32 |
+| One draw per cell: bias of Rx1day (mm) | −3.23 | 4.624 | −0.70 | 6.263 | 2.53 [2.14, 2.93] | 0.40 |
+
+### What the written rule says
+
+- **By the rule, neither set does better on any score.** The rule asks for a gap clearly larger than the standard deviation over runs of either set, and an interval for the difference that does not contain zero. No gap is as large as the larger standard deviation over runs. The largest share is 0.69, for the yearly maximum over land, and for the CRPS it is 0.46 over the domain and 0.59 over land.
+- **The direction is the same on every score: the 1e-3 set is the lower, or the nearer to the truth.** Its CRPS is 1.472 against 1.477 over the domain and 2.051 against 2.073 over land; the skill is 0.434 against 0.432 and 0.487 against 0.481. The mean of its distributions is less dry (−0.144 against −0.200 mm/day over the domain) and its yearly maxima are less far below the truth (−21.71 against −24.12 mm). Every interval that exists excludes zero except the one for the MAE of the mean over the domain, so the direction does not depend on which years were in the test period.
+- **What the two parts of the rule say together.** The intervals come from resampling years with the same runs. The standard deviations over runs say that ten other runs of either setting could differ by more than the two sets differ here. So these 20 runs do not show that 1e-3 is the better setting, and they do not show that it is not.
+- **One run of the 1e-3 set stands apart.** The run from seed 2 is too wet where the others are too dry (0.276 mm/day over the domain; the other nine are between −0.361 and −0.070), and it has the set's highest CRPS (1.498), highest MAE and highest early-stopping loss. It worked, and it is kept in every number above.
+- **What this says about the cautious choice.** Finding 23 says that choosing 3e-4 probably cost a little on the early-stopping years, measured against the runs at 3e-3. Against 1e-3, on the test years, the cost is 0.005 mm/day of CRPS over the domain and 0.022 over land, about half of the spread between runs. How the findings above would read with the other set was not worked through; one call that rests on a narrow margin, the bias of mean rainfall against the U-Net in finding 17, would not be made with it.
+- **Nothing was chosen on these scores.** The 3e-4 set remains the final model of the main tables, as fixed beforehand. The 1e-3 set is not compared with DeepESD, the U-Net or the Bernoulli-gamma DeepESD here.
+
+### How to reproduce the runs at 1e-3
+
+```bash
+# Train the 10 runs, and score them on the early-stopping years and the test years.
+for seed in 0 1 2 3 4 5 6 7 8 9; do
+    uv run python -m nzrain.train --model unet --kind bg --seed $seed \
+        --lr 1e-3 --patience 15 --tag lr1e3
+    uv run python scripts/evaluate.py --run runs/unet-bg-lr1e3-seed$seed
+    uv run python scripts/evaluate.py --run runs/unet-bg-lr1e3-seed$seed --period test_hist --final
+done
+
+# The tables above. Writes runs/summary_test_hist_bg_lr1e3.json.
+uv run python scripts/summarise.py --period test_hist --draws \
+    --runs runs/unet-bg-lr3e4-seed? runs/unet-bg-lr1e3-seed? \
+    --out runs/summary_test_hist_bg_lr1e3.json
+```
+
