@@ -92,6 +92,9 @@ The split is by whole years, not random days, because neighbouring days are corr
   - Scores that are a mean over days and cells (MAE, CRPS) are recomputed from one saved value per day. Scores that are computed at each cell and then averaged over the cells (RMSE and the biases of the mean, SDII and Rx1day) are recomputed from sums saved for each year and cell. The Wasserstein distance and RALSD are reported without an interval, because recomputing them needs every day's whole map for each resampled period.
   - With several runs of one network, the interval is for the mean over its runs: on each resampled period every run's score is recomputed, and the runs are averaged. The spread across the runs is given next to it.
 - **Figures:** maps over land (terrain above 0) of one or two scores; one example day showing the inputs, the truth and each model's prediction.
+- **Two checks on the early-stopping years**, each made to explain a score and each from saved predictions, so that the test years are not read again:
+  - `scripts/wet_bias_check.py` compares each run's mean output before and after negative outputs are set to 0, to show how much of a wet bias that step adds (`docs/wet_bias_check.md`).
+  - `scripts/spectrum_check.py` splits each run's RALSD into five bands of spatial scale and gives the sign of the difference in each, because RALSD alone does not say whether a map has too much fine detail or too little (`docs/spectrum_check.md`). It checks that the bands add up to the RALSD saved in the run's scores.
 
 ## Timing comparison
 
