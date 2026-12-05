@@ -150,7 +150,7 @@ One epoch of training (one pass through the 6,570 fitting days) on the same mach
 
 - **The "perfect" set-up only.** The inputs are the regional model's own fields, coarsened. Nothing here was run on a global model's fields.
 - **One regional climate model, one region, one variable.**
-- **Each cell is predicted separately.** A distribution is given for every cell, and nothing ties neighbouring cells or neighbouring days together.
+- **Each cell is predicted separately.** A distribution is given for every cell, and nothing says how neighbouring cells or neighbouring days vary together. So no map drawn from the distributions is a realistic rain field.
 - **Small networks**, chosen so that all of the code can be read.
 - **The test-period rain was public here.** Each final model was scored on it once, after its settings were fixed on other years.
 - **Calibration is checked by one average only.**
@@ -160,7 +160,7 @@ One epoch of training (one pass through the 6,570 fitting days) on the same mach
 ## How this relates to the benchmark paper
 
 - **A Bernoulli-gamma output is not this project's idea.** Three of the paper's entries are trained with a Bernoulli-gamma loss: ParamUNET, DeepESD-IDL and ANN (its sect. 2.3.1). The paper describes ParamUNET and ANN as entered by the mean of their distributions.
-- **Scoring with CRPS is an addition made here.** The paper does not score distributions, and names CRPS among the tools that future releases of the benchmark should include (its sect. 4.4).
+- **Scoring with CRPS is an addition made here.** The paper says its benchmark does not yet assess the spread or calibration of ensembles, and names CRPS among the tools that future releases should include (its sect. 4.4).
 - **Five scores are set beside the paper's New Zealand values** in one section of `docs/results.md`, "Beside the paper's New Zealand scores". On those five scores the models here are roughly comparable with the paper's entries. A precise or detailed comparison is beyond the scope of this project.
 - **Nothing was submitted to the benchmark.**
 
