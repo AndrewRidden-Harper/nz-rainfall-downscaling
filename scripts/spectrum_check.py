@@ -47,7 +47,7 @@ from nzrain.runs import git_commit
 # The bands of spatial scale, each a range of rings of the spectrum: (name,
 # first ring, one past the last ring). Ring k holds the waves that fit about k
 # times across the 128 cells of the grid, so their wavelength is about 128 / k
-# cells; one cell is about 12 km. Rings 64 to 89 exist only along the grid's
+# cells; one cell is about 10 km. Rings 64 to 89 exist only along the grid's
 # diagonals, where a wave can be shorter than two cells of a row.
 BANDS = [
     ("over 16 cells", 0, 8),
@@ -202,7 +202,7 @@ def report(rows: list[dict], years_text: str, commit: str) -> str:
         "in brackets the share of the run's RALSD that the band contributes. A positive",
         "difference means the predictions vary more than the truth at those scales (+3 dB",
         "is about twice the power); a negative one means they vary less, as a map that is",
-        "too smooth does. Scales are wavelengths in cells of about 12 km. The last band",
+        "too smooth does. Scales are wavelengths in cells of about 10 km. The last band",
         "exists only along the grid's diagonals. Produced by `scripts/spectrum_check.py`.",
         "",
         "| " + " | ".join(header) + " |",

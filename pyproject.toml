@@ -18,7 +18,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Choose one: `uv sync --extra cu132` on the desktop, `uv sync --extra cpu` in CI.
+# Choose one: `uv sync --extra cu132` on a machine with an NVIDIA card, `uv sync --extra cpu`
+# on one without (as in CI).
 cpu = ["torch>=2.15"]
 cu132 = ["torch>=2.15"]
 

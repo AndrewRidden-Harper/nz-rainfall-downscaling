@@ -6,7 +6,9 @@ Every number here comes from the files under `runs/`; the commands that produced
 
 ### What was compared
 
-- **Climatology**, the baseline. Its single-value prediction for a day is the mean rainfall map of that calendar month in the fitting years, 1961 to 1978. For CRPS it is scored as a distribution: all the fitting years' days of that calendar month, used as an ensemble.
+The project was built in stages, called rungs: rung 1 is DeepESD against climatology, rung 2 the U-Net, and rung 3 the U-Net with a Bernoulli-gamma output. The Bernoulli-gamma DeepESD was added after rung 3.
+
+- **Climatology**, the baseline. Its single-value prediction for a day is the mean rainfall map of that calendar month in the fitting years, 1961 to 1978. For CRPS it is scored as a distribution: 504 of the fitting years' days of that calendar month, evenly spaced (all of them in February), used as an ensemble.
 - **DeepESD**, a small convolutional network trained on squared error. Its layers are those of the training example in the benchmark's code repository: three convolutions, then one dense layer that gives every rainfall cell its own weights (4.2 million weights in all). It is not one of the benchmark paper's models: the paper's two DeepESD entries are trained with other losses (`docs/design.md`, "Models"). Trained 10 times, from seeds 0 to 9, at learning rate 3e-4.
 - **The U-Net**, a network made of convolutions throughout, so its weights are shared across positions (0.57 million weights). It works on the coarse input grid, moves its features onto the target area (`docs/unet_alignment.md`), enlarges them in two steps, and is given the terrain height. Trained on squared error, 10 times, from seeds 0 to 9, at learning rate 1e-3.
 - **The U-Net with a Bernoulli-gamma output**, the same network with three output maps in place of one (565,539 weights). For each cell and day it predicts a distribution of the rainfall and not one value: the chance that more than 1 mm falls, and the shape and scale of a gamma distribution for the amount above 1 mm on such a day. A day with 1 mm or less counts as a day with none. It is trained on the negative log-likelihood of the rain that fell (`docs/design.md`, "Losses"), 10 times, from seeds 0 to 9, at learning rate 3e-4. A Bernoulli-gamma output is not this project's idea: three of the benchmark paper's models use one. Scoring with CRPS is an addition made here; the paper names CRPS in its sect. 4.4. Below it is called the Bernoulli-gamma U-Net, and "the U-Net" alone means the one trained on squared error.
@@ -98,7 +100,7 @@ The Bernoulli-gamma DeepESD's runs took 203 to 260 epochs and reached 1.2968 to 
 
 How to read the tables:
 
-- Lower is better for every score except the CRPS skill, where higher is better. A bias is the prediction minus the truth, so a negative bias means too little rain.
+- Lower is better for every score except the CRPS skill, where higher is better, and the signed biases, which are better the closer they are to zero. A bias is the prediction minus the truth, so a negative bias means too little rain.
 - Each network's column is the mean of its 10 runs. "SD over runs" is the standard deviation of the 10 runs' scores: how much the score changes when the same network is trained again.
 - Square brackets hold a 95% interval from a bootstrap that resamples the 20 test years with replacement (10,000 times). It says how much the score would change with a different 20 years of weather. For a network the interval is for the mean of its 10 runs.
 - Each area has a second table, of differences: one model minus another, with an interval computed on the same resampled years for both. An interval that does not contain zero means the sign of the difference does not depend on which years were in the test period.
@@ -236,7 +238,7 @@ For these reasons the numbers in the tables above cannot be set beside the paper
 
 ### Beside the paper's New Zealand scores
 
-The benchmark paper gives New Zealand scores for 40 entries in its Supplementary Figure S12, for the experiment and the test years used here. On the five scores that could be put in the paper's form, the models of this project are roughly comparable with those entries: their values lie in or close to the range of the paper's. A precise or detailed comparison is beyond the scope of this project, for the reasons listed under the table, and none is attempted. Nothing here ranks this project's models among the paper's, and nothing here says that a model of this project does better than one of the paper's.
+The benchmark paper gives New Zealand scores for 40 entries in its Supplementary Figure S12, for the experiment and the test years used here. On the five scores that could be put in the paper's form, the four networks of this project are roughly comparable with those entries: their values lie in or close to the range of the paper's. A precise or detailed comparison is beyond the scope of this project, for the reasons listed under the table, and none is attempted. Nothing here ranks this project's models among the paper's, and nothing here says that a model of this project does better than one of the paper's.
 
 The scores in this table are not those of the main tables. They are computed from the same saved predictions and reduced as the paper's scorecards reduce them (`scripts/paper_form.py`). RMSE is the root of the mean squared error over all days and cells together. "Mean rainfall", "SDII" and "Rx1day" are each the root mean square over the grid cells of the map of that index's bias, in mm/day, mm/day and mm. RALSD is as in the main tables. All five are for the whole domain, and for all five a lower value is closer to the truth.
 
@@ -261,7 +263,7 @@ The scores in this table are not those of the main tables. They are computed fro
 Where this project's values sit:
 
 - **RMSE.** The four networks have 5.27 to 5.70 mm/day, at the low end of the paper's range (5.42 to 8.66), and the squared-error U-Net's value is below the paper's lowest. That network was trained to make this score small, and its maps are smoother than the truth (finding 12), which RMSE does not count against them. With the caveats below, this does not show that the U-Net is the better model.
-- **Mean rainfall.** 0.28 to 0.44 mm/day: three of the networks are below the paper's median (0.41) and one is just above it. The paper's lowest value is 0.14.
+- **Mean rainfall.** 0.28 to 0.44 mm/day: three of the networks are below the paper's median (0.405) and one is just above it. The paper's lowest value is 0.14.
 - **SDII and Rx1day.** 1.79 to 2.42 mm/day and 22.8 to 32.8 mm. On SDII all four networks are above the paper's median (1.49), in the half of its entries that is further from the truth. On Rx1day one is just below the median (23.6) and three are above it. The paper's lowest values are 0.31 mm/day and 6.79 mm.
 - **RALSD.** DeepESD's 18.5 is below the paper's median (24.9). The other three networks have 46.5 to 94.1, in the upper part of the paper's range; the two U-Nets' maps are too smooth and the Bernoulli-gamma DeepESD's is speckled (findings 12 and 29). The paper's lowest value is 0.32.
 - **Heavy rain and spatial detail together.** The paper's entries with its lowest values on these three scores are far closer to the truth than any model here. One entry, RCMGEM-mv-orog, has 0.31 mm/day, 6.79 mm and 0.32, where the closest of this project's networks on each score has 1.79, 22.8 and 18.5.
@@ -274,7 +276,7 @@ What limits this table:
 - **The paper's models serve more than this one case.** They cover three regions, two variables and two experiments. The models here were made and tuned for one region, one variable and one experiment.
 - **The reductions were rebuilt, not run.** They follow the paper's Table 3 and what the paper's public evaluation scripts do, as read. That code was not run here. The maps of each index come from the benchmark repository's own functions.
 - **The figure was read from the text stored in the PDF.** `docs/paper_nz_scores.csv` says how. The figure's caption and its legend disagree about which of a cell's two numbers is the score on 1981 to 2000; the legend was followed.
-- **What is not compared.** The paper's sixth score, a distance between histograms (LHD), could not be rebuilt so as to agree with the figure, and is left out. The climate-change signal, which the paper scores, is not scored in this project. The paper has no CRPS, so the score by which this project judges its distribution models has no counterpart there.
+- **What is not compared.** The paper's sixth score, a distance between histograms (LHD), could not be rebuilt so as to agree with the figure, and is left out. The climate-change signal, which the paper scores, is not scored in this project. The paper's scorecards have no CRPS score, so the score by which this project judges its distribution models has no counterpart there.
 - **Scores reflect more than the design of a network.** The paper says of its own rankings that they "reflect not only architectural choices but also differences in model selection and hyperparameter tuning" (its sect. 3.4). The same holds for any reading of this table.
 
 Sources:
@@ -297,7 +299,7 @@ It writes `runs/paper_form.json`, which holds every run's values.
 
 These six findings were first written for DeepESD's first runs. The numbers here are the second set's, and what changed between the two sets is listed under "What the longer patience changed on the test years" below.
 
-**1. On individual days DeepESD is much closer to the truth than climatology.** Its MAE is 2.36 mm/day against 4.26 over the whole domain, and 3.26 against 6.44 over land. Its RMSE is 5.24 against 7.92, and 6.57 against 10.89 over land. The intervals for the differences are far from zero, and the differences are about 100 to 200 times the standard deviation over the 10 runs.
+**1. On individual days DeepESD is much closer to the truth than climatology.** Its MAE is 2.36 mm/day against 4.26 over the whole domain, and 3.26 against 6.44 over land. Its RMSE is 5.24 against 7.92, and 6.57 against 10.88 over land. The intervals for the differences are far from zero, and the differences are about 100 to 200 times the standard deviation over the 10 runs.
 
 **2. Against climatology's ensemble the gain is smaller, and small over the sea.** Climatology's ensemble is a harder baseline than its mean map: its CRPS is 2.60 mm/day over the domain, where its mean map has an MAE of 4.26. DeepESD's CRPS skill is 0.092 over the domain (interval 0.083 to 0.101) and 0.183 over land (0.176 to 0.191), and all 10 runs have a positive skill in both areas (0.080 to 0.103 over the domain). Worked out from the two tables, the skill over the sea cells alone is about 0.06: there, one value from the network scores only a little better than a set of past days of the same month.
 
@@ -338,7 +340,7 @@ Over the whole domain the order is different: 0.12 for climatology, 0.18 for the
 
 **12. The U-Net's maps are too smooth at the finest scales, and its spectrum score is worse than DeepESD's.** RALSD is 73 dB² for the U-Net against 18.5 for DeepESD, with single runs from 57 to 87 against 16 to 22. `docs/spectrum_check.md` breaks the score down by spatial scale on the early-stopping years, where the two scores are 70 and 17.5. At every scale above two cells both networks' maps vary less than the truth, by 2 to 6 dB. At the finest scales, under two cells, DeepESD is close to the truth (+0.5 dB) while the U-Net has −13 dB, about a twentieth of the true variation, and that band alone makes up 71% of its score. The band holds 26 of the 90 rings and exists only along the grid's diagonals, so the score gives a lot of weight to the very finest detail. The U-Net builds its final map by enlarging a 64 × 64 map by interpolation and passing it through two convolutions, and it does not recreate the cell-to-cell variation of the true field. The example day below shows the same thing: a smooth band of rain where the true field has streaks.
 
-**13. The U-Net's runs differ from each other more than DeepESD's on everything except the day-to-day error.** The standard deviation over runs is 0.29 against 0.085 mm/day for SDII, 2.0 against 0.8 mm for Rx1day, 0.10 against 0.03 mm/day for the Wasserstein distance and 10.7 against 1.5 dB² for RALSD, all over the domain. For MAE and RMSE the two networks' spreads are alike (0.03 against 0.02, and 0.01 against 0.01). One U-Net run would have been enough to rank the networks on MAE, and not enough to say anything about its heavy rain.
+**13. The U-Net's runs differ from each other more than DeepESD's on the heavy-rain, distribution and spectrum scores.** The standard deviation over runs is 0.29 against 0.085 mm/day for SDII, 2.0 against 0.8 mm for Rx1day, 0.10 against 0.03 mm/day for the Wasserstein distance and 10.7 against 1.5 dB² for RALSD, all over the domain. For MAE and RMSE the two networks' spreads are alike (0.03 against 0.02, and 0.01 against 0.01), and for the mean absolute bias of mean rainfall the U-Net's is the smaller (0.024 against 0.037). One U-Net run would have been enough to rank the networks on MAE, and not enough to say anything about its heavy rain.
 
 ### Findings: the Bernoulli-gamma U-Net
 
@@ -527,6 +529,8 @@ The same day, from the distributions predicted by the Bernoulli-gamma DeepESD ru
 
 ### How to reproduce
 
+These commands made the saved runs. The saved runs are kept: the training command refuses to train over a run that already has weights or scores. To make a run again, first remove its folder under `runs/` and its folder of saved predictions.
+
 ```bash
 # The comparisons of settings (early-stopping years only).
 uv run python scripts/lr_sweep.py
@@ -711,6 +715,8 @@ The figures drawn for the first runs are kept: [score maps](figures/score_maps_1
 
 ### How to reproduce the first runs
 
+As in "How to reproduce" above, the training command is refused while the saved runs are in place.
+
 ```bash
 # Train the 10 first runs, with the patience they had.
 for seed in 0 1 2 3 4 5 6 7 8 9; do
@@ -822,6 +828,8 @@ Land only:
 - **Nothing was chosen on these scores.** The 3e-4 set remains the final model of the main tables, as fixed beforehand. The 1e-3 set is not compared with DeepESD, the U-Net or the Bernoulli-gamma DeepESD here.
 
 ### How to reproduce the runs at 1e-3
+
+As in "How to reproduce" above, the training command is refused while the saved runs are in place.
 
 ```bash
 # Train the 10 runs, and score them on the early-stopping years and the test years.

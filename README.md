@@ -52,18 +52,21 @@ uv run python scripts/evaluate.py --run runs/unet-bg-mine-seed0
 
 - **What is saved.** Each run's settings, seed, Git commit, training curve and scores are under `runs/`. This is light record-keeping. The trained weights are not committed, so a run has to be trained before it can be scored.
 - **The test years.** `scripts/evaluate.py` refuses to score 1981 to 2000 unless `--final` is given, because those years are scored once per final model.
-- **Every command behind the results** is listed at the end of each section of [`docs/results.md`](docs/results.md).
+- **The saved runs are kept.** The training command refuses to train over a run that already has weights or scores, which is why the example carries a tag. To train a saved run again, remove its folder first.
+- **Without a graphics card** the same commands run on the processor. On the processor timed below the example run would take roughly 40 minutes (about 40 passes of about a minute each), against about a minute and a half on the card.
+- **Linux tools.** `scripts/download_data.sh` uses `wget` and `md5sum`. Everything here was written and run under Ubuntu on WSL2.
+- **The commands behind the scores** are listed at the end of each section of [`docs/results.md`](docs/results.md). Each other document names the script that produced it.
 - **Not exactly repeatable.** On the graphics card the same seed does not give exactly the same run twice ([`docs/lr_sweep.md`](docs/lr_sweep.md)), so new runs give slightly different numbers.
 
 ## The models
 
-- **Climatology**, the baseline. For each cell and calendar month it uses the rainfall of the fitting years: their mean as a single value, and the days themselves as a distribution.
+- **Climatology**, the baseline. For each cell and calendar month it uses the rainfall of the fitting years: their mean as a single value, and a fixed number of those days as a distribution.
 - **DeepESD.** Three convolution layers and one dense layer that gives every rainfall cell its own weights (4.2 million weights). Its layers are those of the network in the training example of the benchmark's code repository. Trained on squared error.
 - **The U-Net.** Convolutions throughout, so its weights are shared across the map (0.57 million weights). It is given the terrain height. Designed for this project and trained on squared error.
 - **The Bernoulli-gamma U-Net.** The same U-Net with three output maps: the chance that more than 1 mm falls, and the shape and scale of a gamma distribution for the amount above 1 mm. It is trained to make the rain that fell as likely as possible under its distributions.
 - **The Bernoulli-gamma DeepESD.** DeepESD with the same three outputs (12.7 million weights). It was added to see what the output changes in a second network.
 
-Each network was trained 10 times from different seeds. Training stops when the loss on 1979 to 1980 has not reached a new low for a set number of passes through the data (the patience). Each network's learning rate and patience were chosen on those two years, and never on the test years. From the U-Net on, the rule for choosing was written down before each comparison was run ([`docs/design.md`](docs/design.md), "Training").
+Each network was trained 10 times from different seeds. Training stops when the loss on 1979 to 1980 has not reached a new low for a set number of passes through the data (the patience). Each network's learning rate and patience were chosen on those two years, and never on the test years. From the U-Net on, the rule for choosing was set before each comparison was run. For the U-Net, the tie-break on patience was added when its comparison was read ([`docs/design.md`](docs/design.md), "Training").
 
 ## Results
 
@@ -83,7 +86,7 @@ How to read the table:
 
 - **Two numbers in a cell:** the whole domain, which is 83% sea, then land only.
 - **Each network's number** is the mean of its 10 runs.
-- **Lower is better**, except for the skill. A bias is the prediction minus the truth, so a negative bias means too little rain.
+- **Lower is better**, except for the skill. A bias is better the closer it is to zero: it is the prediction minus the truth, so a negative bias means too little rain.
 - **MAE and RMSE** are the mean absolute error and the root-mean-square error of a single predicted value.
 - **CRPS** scores a whole predicted distribution against the rain that fell. For a model that gives one value it equals the MAE.
 - **For a Bernoulli-gamma model**, every row except the two CRPS rows scores the mean of each cell's distribution.
@@ -94,7 +97,7 @@ What the runs show (finding numbers refer to `docs/results.md`):
 
 - **Day by day, every network is much closer to the truth than climatology** (the MAE and RMSE rows; finding 1).
 - **Trained on squared error, the U-Net does better than DeepESD on the day-to-day scores** (findings 7 and 8).
-- **Predicting a distribution lowers the CRPS of both networks, by 29% to 35%** (finding 24). Most of that gain comes from predicting a spread at all, and little from a better single value (finding 15).
+- **Predicting a distribution lowers the CRPS of both networks, by 29% to 35%** (finding 24). For the U-Net most of that gain comes from predicting a spread at all, and little from a better single value (finding 15). For DeepESD about a third comes from a better single value (finding 24).
 - **With the distribution output the two networks are close.** The U-Net still does better on CRPS, over land only narrowly (finding 25).
 - **The predicted chance of a wet day is about right on average** (findings 20 and 30). That is one average and not a check of calibration.
 
@@ -108,7 +111,7 @@ The same day from one Bernoulli-gamma U-Net run. The last panel is one random dr
 
 ![Maps over land of the bias of mean rainfall and of RMSE, 1981 to 2000, for climatology and one run of each of the four networks](docs/figures/score_maps_1981_2000_five.png)
 
-Bias of mean rainfall (top) and RMSE (bottom) at each land cell, for climatology and the run from seed 0 of each network. One run's pattern is not the network's. The U-Net run shown is the driest of its ten over high ground (finding 10), and the Bernoulli-gamma U-Net run shown is the driest of its ten over land (finding 17).
+Bias of mean rainfall (top) and RMSE (bottom) at each land cell, for climatology and the run from seed 0 of each network. One run's pattern is not the network's. The U-Net run shown is the driest of its ten over high ground (finding 10). Each of the two Bernoulli-gamma runs shown is the driest of its ten over land (finding 17 for the U-Net; the runs' saved scores for DeepESD).
 
 Three smaller studies are written up beside the main results:
 
@@ -118,7 +121,7 @@ Three smaller studies are written up beside the main results:
 
 ## The timing comparison
 
-One epoch of training (one pass through the 6,570 fitting days) on the same machine, with the data already in memory ([`docs/timing.md`](docs/timing.md)):
+One epoch of training (one pass through the 6,570 fitting days, followed by scoring the early-stopping years) on the same machine, with the data already in memory ([`docs/timing.md`](docs/timing.md)):
 
 | Network | Batch size | Processor (s) | Graphics card (s) | The card is faster by about |
 |---|---|---|---|---|
@@ -129,12 +132,12 @@ One epoch of training (one pass through the 6,570 fitting days) on the same mach
 
 - **At the batch size used for training (32)** the card is about 5 times faster for DeepESD and about 28 times faster for the U-Net.
 - **The gain is smaller for DeepESD**, the network that does less arithmetic for each day.
-- **A run of any network takes one to four minutes on the card.**
+- **A run of each final network took one to four minutes on the card.**
 - **The machine:** an AMD Ryzen 7 9800X3D and an NVIDIA RTX 5080. These are times on one machine for two small networks, and not a general statement about processors and graphics cards.
 
 ## What didn't work
 
-- **Climatology is as good as any network on mean rainfall.** Over the 20 years no network's map of mean rainfall is closer to the truth than climatology's (finding 3, and the bias rows of the full tables).
+- **On mean rainfall no network improves on climatology cell by cell.** Averaged over its 10 runs, no network has a smaller mean absolute bias of mean rainfall than climatology. Single runs, the mean map of a network's runs, and the U-Net's bias averaged over the area can be closer (finding 3, the bias rows of the full tables, [`docs/bias_map_check.md`](docs/bias_map_check.md)).
 - **Every network's single-value map makes the wettest day of the year too weak**, by 20 to 31 mm over the domain (findings 4, 11, 18 and 28).
 - **The mean of each Bernoulli-gamma model's distributions is too dry**, by about 0.2 mm/day over the domain. Part of that is built in: an amount of 1 mm or less counts as none (findings 17 and 27).
 - **The Bernoulli-gamma models have a higher RMSE than the same networks trained on squared error** (findings 16 and 26).
@@ -143,7 +146,7 @@ One epoch of training (one pass through the 6,570 fitting days) on the same mach
 - **DeepESD's first runs stopped too early.** They used a patience of 5. The network was trained again with 15, and both sets are reported (`docs/results.md`, "The first DeepESD runs, with patience 5").
 - **The first setting of the Bernoulli-gamma U-Net failed in one run of ten.** That run predicts the same distribution every day. The learning rate was lowered by the rule set beforehand ([`docs/unet_bg_sweep.md`](docs/unet_bg_sweep.md)).
 - **The Bernoulli-gamma DeepESD often failed in the same way at higher learning rates**: in 10 of the 15 runs of its comparison at 1e-3 and above ([`docs/deepesd_bg_sweep.md`](docs/deepesd_bg_sweep.md)). Why was not looked into.
-- **The U-Net's runs disagree with each other more than DeepESD's** on everything except the day-to-day error (finding 13).
+- **The U-Net's runs disagree with each other more than DeepESD's** on the heavy-rain, distribution and spectrum scores: SDII, Rx1day, the Wasserstein distance and RALSD (finding 13).
 - **One of the benchmark paper's scores could not be rebuilt.** The histogram distance (LHD) did not agree with the paper's figure, so it is left out of the comparison.
 
 ## Limitations
@@ -152,16 +155,16 @@ One epoch of training (one pass through the 6,570 fitting days) on the same mach
 - **One regional climate model, one region, one variable.**
 - **Each cell is predicted separately.** A distribution is given for every cell, and nothing says how neighbouring cells or neighbouring days vary together. So no map drawn from the distributions is a realistic rain field.
 - **Small networks**, chosen so that all of the code can be read.
-- **The test-period rain was public here.** Each final model was scored on it once, after its settings were fixed on other years.
+- **The test-period rain was public here.** Each final model was scored on it once, after its settings were fixed on other years. The exceptions, none of which chose anything, are listed in [`docs/design.md`](docs/design.md) ("Scored once").
 - **Calibration is checked by one average only.**
 - **Nothing is scored on the warmer period, 2080 to 2099**, so nothing here says how these models behave in a changed climate.
 - **The intervals describe one source of uncertainty**, the choice of test years, for one simulation.
 
 ## How this relates to the benchmark paper
 
-- **A Bernoulli-gamma output is not this project's idea.** Three of the paper's entries are trained with a Bernoulli-gamma loss: ParamUNET, DeepESD-IDL and ANN (its sect. 2.3.1). The paper describes ParamUNET and ANN as entered by the mean of their distributions.
+- **A Bernoulli-gamma output is not this project's idea.** Three of the paper's models are trained with a Bernoulli-gamma loss: ParamUNET, DeepESD-IDL and ANN (its sect. 2.3.1). The paper describes ParamUNET and ANN as entered by the mean of their distributions.
 - **Scoring with CRPS is an addition made here.** The paper says its benchmark does not yet assess the spread or calibration of ensembles, and names CRPS among the tools that future releases should include (its sect. 4.4).
-- **Five scores are set beside the paper's New Zealand values** in one section of `docs/results.md`, "Beside the paper's New Zealand scores". On those five scores the models here are roughly comparable with the paper's entries. A precise or detailed comparison is beyond the scope of this project.
+- **Five scores are set beside the paper's New Zealand values** in one section of `docs/results.md`, "Beside the paper's New Zealand scores". On those five scores the four networks are roughly comparable with the paper's entries. A precise or detailed comparison is beyond the scope of this project.
 - **Nothing was submitted to the benchmark.**
 
 ## What is reused, and what is this project's own
@@ -169,7 +172,7 @@ One epoch of training (one pass through the 6,570 fitting days) on the same mach
 Reused:
 
 - **The data**, under CC BY 4.0, cited above.
-- **Two files of the benchmark's code repository**, [WCRP-CORDEX/ml-benchmark](https://github.com/WCRP-CORDEX/ml-benchmark), copied unchanged into `src/nzrain/benchmark/`. They compute RMSE, the biases, SDII, Rx1day, RALSD and the Wasserstein distance. Their MIT licence notice is in `LICENSES/ml-benchmark-MIT.txt`.
+- **Two files of the benchmark's code repository**, [WCRP-CORDEX/ml-benchmark](https://github.com/WCRP-CORDEX/ml-benchmark), copied into `src/nzrain/benchmark/`, unchanged below an added notice. They compute RMSE, the biases, SDII, Rx1day and RALSD. The Wasserstein distance is computed here by sorting, and a test checks it against the benchmark's function. The files' MIT licence notice is in `LICENSES/ml-benchmark-MIT.txt`.
 - **DeepESD's layers**, which follow the network in that repository's training example and are rewritten here.
 - **The Bernoulli-gamma loss**, which follows Baño-Medina et al. (2020), after Cannon (2008).
 
@@ -188,8 +191,8 @@ This project's own:
 I built this project with Claude Code, to learn deep learning by working through a real problem.
 
 - **I set the question and the goals**, in the order they were built, and what was left out ([`docs/design.md`](docs/design.md)).
-- **I fixed the rules the work had to follow before the runs they govern.** The test years are scored once per final model. Settings are chosen on the early-stopping years, by a rule written before the comparison is run. The write-up reports what did not work and claims no more than the runs show.
-- **Claude Code wrote the code and the documents and ran the experiments under those rules.** I had it write the tests before the code they test.
+- **I fixed the rules the work had to follow before the runs they govern.** The test years are scored once per final model. From the U-Net on, settings are chosen on the early-stopping years by a rule set before the comparison is run. The write-up reports what did not work and claims no more than the runs show.
+- **Claude Code wrote the code and the documents and ran the experiments under those rules.** I had it write tests with the code, usually before it; some tests were added afterwards in review.
 - **I had the code reviewed by separate Claude Code sessions**, and I had the numbers in the documents checked against the saved files.
 - **I made the decisions that changed the design or the claims.** Examples are the second set of runs at the other learning rate, the fifth model and how far to compare with the benchmark paper. They are recorded in `docs/design.md` with their dates.
 - **I studied each part before release**: the data, the networks, the losses, the scores and the results.

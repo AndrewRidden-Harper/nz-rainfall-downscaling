@@ -7,7 +7,7 @@ between the predicted and the true power spectrum in that band, in decibels, and
 in brackets the share of the run's RALSD that the band contributes. A positive
 difference means the predictions vary more than the truth at those scales (+3 dB
 is about twice the power); a negative one means they vary less, as a map that is
-too smooth does. Scales are wavelengths in cells of about 12 km. The last band
+too smooth does. Scales are wavelengths in cells of about 10 km. The last band
 exists only along the grid's diagonals. Produced by `scripts/spectrum_check.py`.
 
 | Model or run | RALSD (dB²) | over 16 cells | 8 to 16 cells | 4 to 8 cells | 2 to 4 cells | under 2 cells |

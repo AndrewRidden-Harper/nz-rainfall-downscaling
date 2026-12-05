@@ -111,6 +111,8 @@ What did not change:
 
 ## How to reproduce
 
+The training command is refused while the saved runs are in place: it does not train over a run that already has weights or scores (`docs/results.md`, "How to reproduce"). To make a run again, first remove its folder under `runs/` and its folder of saved predictions.
+
 ```bash
 # The comparisons of settings for the two new losses (early-stopping years only).
 for kind in mae logmse; do

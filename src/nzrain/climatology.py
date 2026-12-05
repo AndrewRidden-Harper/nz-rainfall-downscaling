@@ -2,7 +2,7 @@
 
 Climatology ignores the day's weather entirely. For a day in July it says "the
 rain here will look like past July days". It is the standard baseline in climate
-and weather work: a model has skill only if it beats it.
+and weather work: a model has skill only if it scores better than it.
 
 It gives two kinds of prediction:
 
