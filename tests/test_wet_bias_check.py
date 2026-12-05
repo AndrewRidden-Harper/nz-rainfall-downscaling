@@ -8,6 +8,9 @@ import importlib.util
 from pathlib import Path
 from types import ModuleType
 
+import pytest
+import torch
+
 # The script's file. It is not part of the installed package, so it is loaded
 # from its path.
 SCRIPT = Path(__file__).parents[1] / "scripts" / "wet_bias_check.py"
@@ -88,3 +91,25 @@ def test_report_gives_each_network_its_own_mean_row():
 
     # The second network's mean row is its single run's.
     assert "| 5.000 | +2.000 |" in table[4]
+
+
+def test_distribution_network_has_nothing_set_to_zero():
+    """Check the rows of a network that predicts a distribution.
+
+    Its "raw output" is the mean of each distribution, which cannot be
+    negative. So no output is negative and setting negatives to 0 adds nothing.
+    """
+    script = load_script()
+
+    # Three days on a 2 x 2 grid with a 40% chance of a wet day that averages
+    # 1 + 0.8 x 10 = 9 mm: the mean is 3.6 mm everywhere.
+    params = torch.tensor([0.4, 0.8, 10.0]).view(1, 3, 1, 1).expand(3, 3, 2, 2)
+    raw = script.rain_before_clipping(params, "bg")
+    assert raw.shape == (3, 2, 2)
+
+    result = script.output_means(raw, torch.full((3, 2, 2), 3.0))
+
+    assert result["raw_mean"] == pytest.approx(3.6)
+    assert result["negative_share"] == 0.0
+    assert result["added"] == 0.0
+    assert result["raw_bias"] == pytest.approx(0.6)

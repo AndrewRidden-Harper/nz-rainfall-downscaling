@@ -10,6 +10,11 @@ early-stopping years (1979 to 1980):
 - the share of raw outputs that are negative;
 - the mean after negative outputs are set to 0.
 
+A network that predicts a Bernoulli-gamma distribution (kind ``"bg"``) has no
+such step: its prediction is the mean of each distribution, which cannot be
+negative. Its rows show that mean as the "raw output", so that its bias can be
+read beside the others'; nothing is set to 0 and nothing is added.
+
 It prints the results as a table and writes them to ``docs/wet_bias_check.md``.
 Runs that differ only in their seed are grouped as one model, and each model's
 rows end with the mean over its runs. Only the fitting years and the
@@ -17,6 +22,8 @@ early-stopping years are read.
 
 Usage:
     uv run python scripts/wet_bias_check.py --runs runs/deepesd-mse-seed* runs/unet-mse-seed*
+    uv run python scripts/wet_bias_check.py \
+        --runs runs/deepesd-mse-p15-seed? runs/unet-mse-seed? runs/unet-bg-seed?
 """
 
 import argparse
@@ -27,8 +34,42 @@ from pathlib import Path
 import torch
 
 from nzrain.data import load_static, load_training_split
+from nzrain.losses import bg_mean
 from nzrain.models import build_model
 from nzrain.runs import git_commit
+
+
+def rain_before_clipping(out: torch.Tensor, kind: str) -> torch.Tensor:
+    """Turn a network's output into rainfall, without setting anything to 0.
+
+    Parameters
+    ----------
+    out : torch.Tensor, shape (B, C, H, W)
+        The network's output for B days: one channel for kind ``"mse"``, three
+        for kind ``"bg"``.
+    kind : str
+        ``"mse"`` or ``"bg"``.
+
+    Returns
+    -------
+    torch.Tensor, shape (B, H, W)
+        For ``"mse"``, the single channel as it is, negative values included.
+        For ``"bg"``, the mean of each predicted distribution, which is never
+        negative.
+
+    Examples
+    --------
+    >>> rain_before_clipping(torch.tensor([[[[-1.0, 2.0]]]]), "mse")
+    tensor([[[-1.,  2.]]])
+
+    A 40% chance of a wet day that averages 1 + 0.8 x 10 = 9 mm: a mean of 3.6 mm.
+
+    >>> params = torch.tensor([0.4, 0.8, 10.0]).view(1, 3, 1, 1)
+    >>> rain_before_clipping(params, "bg")
+    tensor([[[3.6000]]])
+    """
+    # `[:, 0]` drops the channel axis: (B, 1, H, W) becomes (B, H, W).
+    return bg_mean(out) if kind == "bg" else out[:, 0]
 
 
 def output_means(
@@ -118,6 +159,10 @@ def report(rows: list[dict], commit: str) -> str:
         "to 0, on the early-stopping years (1979 to 1980). The true mean rainfall of those",
         f"years is {rows[0]['true_mean']:.3f} mm/day. Produced by `scripts/wet_bias_check.py`.",
         "",
+        "A run with `bg` in its name predicts a Bernoulli-gamma distribution at every cell.",
+        'Its "raw output" here is the mean of each distribution, which cannot be negative,',
+        "so nothing is set to 0 and nothing is added.",
+        "",
         "| Run | Raw mean | Raw bias | Share negative | Mean after setting to 0 | Bias after "
         "| Added by setting to 0 |",
         "|---|---|---|---|---|---|---|",
@@ -172,10 +217,6 @@ def main() -> None:
         # The run's settings say which network to build.
         config = json.loads((run / "config.json").read_text())
 
-        # This check is about networks that output rain directly.
-        if config["kind"] != "mse":
-            raise SystemExit(f"{run.name}: the check is for kind 'mse', not {config['kind']!r}.")
-
         # Build the network and fill it with the saved weights of its best epoch.
         model = build_model(config["model"], config["kind"])
         model.load_state_dict(torch.load(run / "checkpoints" / "best.pt", map_location=device))
@@ -185,10 +226,13 @@ def main() -> None:
         # The raw outputs for every day, without recording gradients. The days
         # go through the network 256 at a time, because the U-Net's feature
         # maps for all 730 days at once would not fit in the card's memory.
-        # `[:, 0]` drops the channel axis: (B, 1, H, W) becomes (B, H, W).
+        # Each block's output is turned into rainfall, (B, H, W), with nothing
+        # set to 0.
         with torch.no_grad():
             parts = [
-                model(val.x[start : start + 256], terrain, terrain64)[:, 0]
+                rain_before_clipping(
+                    model(val.x[start : start + 256], terrain, terrain64), config["kind"]
+                )
                 for start in range(0, len(val.x), 256)
             ]
 

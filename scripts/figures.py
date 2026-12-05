@@ -9,9 +9,18 @@ Two figures are written, as PNG files:
 
 The models are the climatology baseline (its mean map) and the trained runs
 named on the command line. A run's predictions must already have been saved by
-``scripts/evaluate.py`` for the same period.
+``scripts/evaluate.py`` for the same period. For a network that predicts a
+distribution, the saved prediction is the mean of each distribution.
 
-With ``--suffix``, that text is added to both file names, so that figures with
+With ``--distribution-run``, a third figure is written for that run, which must
+be a network that predicts a Bernoulli-gamma distribution:
+
+- ``distribution_day_<years>_<date>.png``: the same day. The predicted chance
+  of more than 1 mm, the rainfall that fell, the mean of each cell's
+  distribution, its 95th percentile, and one random draw per cell. The last
+  panel is not a rain field: the cells are drawn independently.
+
+With ``--suffix``, that text is added to the file names, so that figures with
 a different set of models do not replace the ones already drawn.
 
 Usage:
@@ -19,9 +28,13 @@ Usage:
     uv run python scripts/figures.py --runs runs/deepesd-mse-seed0 --date 1979-07-28
     uv run python scripts/figures.py --period test_hist --suffix rung2 \
         --runs runs/deepesd-mse-seed0 runs/unet-mse-seed0
+    uv run python scripts/figures.py --period test_hist --suffix rung3 \
+        --runs runs/deepesd-mse-p15-seed0 runs/unet-mse-seed0 runs/unet-bg-seed0 \
+        --distribution-run runs/unet-bg-seed0
 """
 
 import argparse
+import json
 import math
 from pathlib import Path
 
@@ -39,7 +52,14 @@ from matplotlib.colors import BoundaryNorm, LinearSegmentedColormap, ListedColor
 from matplotlib.patches import Rectangle
 
 from nzrain.data import FILES, TIME_CODER, load_static
-from nzrain.evaluate import PERIODS, load_evaluation_period, years_label
+from nzrain.evaluate import (
+    DRAW_REALISATIONS_SEED,
+    PERIODS,
+    load_evaluation_period,
+    years_label,
+)
+from nzrain.losses import bg_mean, bg_quantile, bg_sample
+from nzrain.models import build_model
 from nzrain.scores import area_mean
 
 # Colours for text, axes and the page. Text is always in these inks, never in a
@@ -68,7 +88,13 @@ DIVERGING = [RED_GREY_BLUE(k / 6) for k in range(7)]
 # the same figure as rainfall, so it gets a hue of its own.
 ORANGES = LinearSegmentedColormap.from_list("oranges", ["#fdebe0", "#f47230", "#7a2f0c"])
 
-# Text settings shared by both figures.
+# Classes for a probability, and one step of the orange hue for each. In the
+# figure of a day's predicted distribution the probability is the second
+# quantity beside rainfall, so it takes the second hue.
+PROBABILITY_BOUNDS = [0, 0.1, 0.25, 0.5, 0.75, 0.9, 1]
+PROBABILITY_COLOURS = [ORANGES(k / 5) for k in range(6)]
+
+# Text settings shared by all figures.
 plt.rcParams.update(
     {
         "font.family": "DejaVu Sans",
@@ -306,6 +332,126 @@ def figure_example_day(
     plt.close(fig)
 
 
+def figure_distribution_day(
+    out_path: Path,
+    date_text: str,
+    truth: np.ndarray,
+    probability: np.ndarray,
+    mean: np.ndarray,
+    high: np.ndarray,
+    draw: np.ndarray,
+    lat: np.ndarray,
+    lon: np.ndarray,
+    land: np.ndarray,
+) -> None:
+    """Draw one day as a network with a Bernoulli-gamma output predicts it.
+
+    Parameters
+    ----------
+    out_path : pathlib.Path
+        Where to write the PNG file.
+    date_text : str
+        The day, for the titles, such as ``"1979-07-28"``.
+    truth : numpy.ndarray, shape (H, W)
+        The rainfall that fell, in mm/day.
+    probability : numpy.ndarray, shape (H, W)
+        The predicted chance of more than 1 mm at each cell, between 0 and 1.
+    mean : numpy.ndarray, shape (H, W)
+        The mean of each cell's predicted distribution, in mm/day.
+    high : numpy.ndarray, shape (H, W)
+        The 95th percentile of each cell's predicted distribution, in mm/day.
+    draw : numpy.ndarray, shape (H, W)
+        One random draw from each cell's distribution, the cells drawn
+        independently of each other.
+    lat : numpy.ndarray, shape (H,)
+        Latitudes of the fine grid.
+    lon : numpy.ndarray, shape (W,)
+        Longitudes of the fine grid.
+    land : numpy.ndarray of bool, shape (H, W)
+        True for land cells.
+
+    Notes
+    -----
+    The 95th percentile is taken cell by cell: at each cell, the amount that
+    the network gives a 5% chance of being exceeded. The map of these amounts
+    is not a forecast of one possible day. The panel of random draws is not
+    one either, because nothing makes neighbouring cells rain together; it is
+    there to show what independent draws look like.
+    """
+    fig, axes = plt.subplots(1, 5, figsize=(3.7 * 5, 4.9), constrained_layout=True)
+
+    # ------------------------------------------- panel 1: the chance of rain
+
+    ax = axes[0]
+    image = ax.imshow(
+        probability,
+        origin="lower",
+        extent=cell_edges(lat, lon),
+        cmap=ListedColormap(PROBABILITY_COLOURS),
+        norm=BoundaryNorm(PROBABILITY_BOUNDS, len(PROBABILITY_COLOURS)),
+        interpolation="nearest",
+    )
+    draw_coast(ax, lat, lon, land)
+    style_map(ax, "Chance of more than 1 mm", "predicted", show_lat=True)
+
+    # The probability scale, under its panel, with every class the same width.
+    bar = fig.colorbar(
+        image,
+        ax=ax,
+        orientation="horizontal",
+        shrink=0.9,
+        pad=0.04,
+        ticks=PROBABILITY_BOUNDS[1:-1],
+        spacing="uniform",
+    )
+    bar.set_label("Probability of a wet day\n(lightest: under 0.1; darkest: over 0.9)")
+    bar.outline.set_visible(False)
+    bar.ax.tick_params(length=0)
+
+    # -------------------------------------- the other panels: rainfall maps
+
+    # The rainfall classes and their colours, as in the figure of the example day.
+    cmap, norm = ListedColormap(RAIN_COLOURS), BoundaryNorm(RAIN_BOUNDS, len(RAIN_COLOURS))
+
+    # (title, subtitle, field) for each rainfall panel.
+    panels = [
+        ("The rain that fell", date_text, truth),
+        ("Mean of the distribution", "predicted, cell by cell", mean),
+        ("95th percentile", "a 5% chance of more, cell by cell", high),
+        ("One random draw per cell", "cells drawn independently: not a rain field", draw),
+    ]
+
+    for ax, (title, subtitle, field) in zip(axes[1:], panels, strict=True):
+        rain = ax.imshow(
+            field,
+            origin="lower",
+            extent=cell_edges(lat, lon),
+            cmap=cmap,
+            norm=norm,
+            interpolation="nearest",
+        )
+        draw_coast(ax, lat, lon, land)
+        style_map(ax, title, subtitle, show_lat=False)
+
+    # One rainfall scale under the four rainfall panels.
+    bar = fig.colorbar(
+        rain,
+        ax=axes[1:],
+        orientation="horizontal",
+        shrink=0.6,
+        aspect=38,
+        pad=0.04,
+        ticks=RAIN_BOUNDS[1:-1],
+        spacing="uniform",
+    )
+    bar.set_label("Rain in the day, mm (lightest: under 1 mm; darkest: over 50 mm)")
+    bar.outline.set_visible(False)
+    bar.ax.tick_params(length=0)
+
+    fig.savefig(out_path, dpi=200)
+    plt.close(fig)
+
+
 def figure_score_maps(
     out_path: Path,
     years_text: str,
@@ -423,11 +569,17 @@ def main() -> None:
     )
     parser.add_argument("--out-dir", type=Path, default=Path("docs/figures"))
     parser.add_argument(
-        "--suffix", default=None, help="text added to the end of both file names, such as rung2"
+        "--suffix", default=None, help="text added to the end of the file names, such as rung2"
+    )
+    parser.add_argument(
+        "--distribution-run",
+        type=Path,
+        default=None,
+        help="a run of kind bg, to draw its predicted distribution for the example day",
     )
     args = parser.parse_args()
 
-    # The end of both file names: nothing, or an underscore and the suffix.
+    # The end of the file names: nothing, or an underscore and the suffix.
     ending = "" if args.suffix is None else f"_{args.suffix}"
 
     # ---------------------------------------------------------------- load
@@ -436,8 +588,9 @@ def main() -> None:
     period, clim = load_evaluation_period(args.data_dir, args.period)
     label = years_label(period)
 
-    # The land mask, as a tensor and as a NumPy array.
-    _, _, land_t = load_static(args.data_dir)
+    # The terrain (for the distribution figure's network) and the land mask,
+    # as a tensor and as a NumPy array.
+    terrain, terrain64, land_t = load_static(args.data_dir)
     land = land_t.numpy()
 
     # The file that holds this period: the early-stopping years are part of the
@@ -493,6 +646,46 @@ def main() -> None:
         land,
     )
     print(f"wrote {out_path}")
+
+    # ---------------------------------------- the day's predicted distribution
+
+    if args.distribution_run is not None:
+        # The run's settings: it must be a network that predicts a distribution.
+        config = json.loads((args.distribution_run / "config.json").read_text())
+        if config["kind"] != "bg":
+            raise SystemExit(f"{args.distribution_run.name} does not predict a distribution.")
+
+        # Build the network and fill it with the saved weights of its best
+        # epoch. One day is quick to predict on the processor.
+        model = build_model(config["model"], config["kind"])
+        weights = torch.load(args.distribution_run / "checkpoints" / "best.pt", map_location="cpu")
+        model.load_state_dict(weights)
+        model.eval()
+
+        # The three parameter maps for the example day: (1, 3, H, W).
+        with torch.no_grad():
+            params = model(period.x[k : k + 1], terrain, terrain64)
+
+        # One random draw per cell, with the seed of the first map of draws
+        # that `scripts/evaluate.py` scores. `[0, 0]` drops the draw axis and
+        # the day axis.
+        generator = torch.Generator().manual_seed(DRAW_REALISATIONS_SEED)
+        one_draw = bg_sample(params, 1, generator)[0, 0]
+
+        out_path = args.out_dir / f"distribution_day_{label}_{date_text}{ending}.png"
+        figure_distribution_day(
+            out_path,
+            date_text,
+            period.y[k].numpy(),
+            params[0, 0].numpy(),
+            bg_mean(params)[0].numpy(),
+            bg_quantile(params, 0.95)[0].numpy(),
+            one_draw.numpy(),
+            lat,
+            lon,
+            land,
+        )
+        print(f"wrote {out_path}")
 
     # --------------------------------------------------------- score maps
 

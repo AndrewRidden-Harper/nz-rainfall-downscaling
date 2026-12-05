@@ -17,9 +17,18 @@ is of the same number that ``scripts/evaluate.py`` reports. The script reads
 predictions that ``scripts/evaluate.py`` has already saved; it runs no network.
 It prints the results as a table and writes them to ``docs/spectrum_check.md``.
 
+For a network that predicts a distribution, the saved prediction is the mean of
+each distribution. With ``--draws``, such a run gets a second row for its saved
+map of single random draws (one draw per cell and day, the cells drawn
+independently), under the run's name with ``-draws`` added. That row shows what
+drawing cells independently does to the maps: far too much variation at the
+smallest scales.
+
 Usage:
     uv run python scripts/spectrum_check.py \
         --runs runs/deepesd-mse-p15-seed* runs/unet-mse-seed*
+    uv run python scripts/spectrum_check.py --draws \
+        --runs runs/deepesd-mse-p15-seed? runs/unet-mse-seed? runs/unet-bg-seed?
 """
 
 import argparse
@@ -187,6 +196,22 @@ def report(rows: list[dict], years_text: str, commit: str) -> str:
         "",
         "The shares are averaged over a model's runs, so a row's shares need not add up to",
         "exactly 100%. The RALSD of each run here equals the one in its `scores.json`.",
+    ]
+
+    # A note on the rows made from maps of single random draws, if there are any.
+    if any(model.endswith("-draws") for model in groups):
+        lines += [
+            "",
+            "A row with `-draws` in its name is not a prediction of the day's map. It is one",
+            "random draw from each cell's predicted distribution, the cells drawn independently",
+            "of each other, so neighbouring cells do not go together as they do in real rain.",
+            "The row shows the result: much more variation than the truth at the smallest",
+            "scales. The row above it, without `-draws`, is the mean of each distribution. The",
+            "RALSD of a `-draws` row is that of the run's first saved map of draws; the",
+            "`scores.json` holds the mean over several such maps.",
+        ]
+
+    lines += [
         "",
         f"Code at commit `{commit}`.",
         "",
@@ -205,6 +230,11 @@ def main() -> None:
         "--outputs-dir", type=Path, default=Path.home() / "data/cordex-ml-bench/outputs"
     )
     parser.add_argument("--out", type=Path, default=Path("docs/spectrum_check.md"))
+    parser.add_argument(
+        "--draws",
+        action="store_true",
+        help="add a row for the saved map of single random draws of each run that has one",
+    )
     args = parser.parse_args()
 
     # The early-stopping years: their rainfall is the truth.
@@ -231,6 +261,18 @@ def main() -> None:
             raise SystemExit(f"{run.name}: RALSD {summary['ralsd']} differs from saved {saved}.")
 
         rows.append({"name": run.name, **summary})
+
+    # The saved maps of single random draws, each as a row of its own. The
+    # name puts "-draws" before the seed, so that the rows of one network's
+    # draws are grouped as a model of their own, after all the predictions.
+    if args.draws:
+        for run in args.runs:
+            path = args.outputs_dir / run.name / f"draw_{label}.pt"
+            if not path.exists():
+                continue
+            draw = torch.load(path)[keep].numpy()
+            name = re.sub(r"(-seed\d+)$", r"-draws\1", run.name)
+            rows.append({"name": name, **band_summary(ring_differences(truth, draw))})
 
     # Show the table and save it.
     text = report(rows, label.replace("_", " to "), git_commit())
