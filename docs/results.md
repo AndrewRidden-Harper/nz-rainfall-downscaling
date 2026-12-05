@@ -223,14 +223,73 @@ Land only:
 
 The benchmark is described in Rampal et al. (2026, arXiv 2606.29172). Where the benchmark's code repository has a function for a score, that function is used here. The scores differ from the paper's definitions in these ways.
 
-- **RMSE.** Here it is the root-mean-square error over the days at each cell, then the mean over the cells. That is what the repository's code does, and what the opening of the paper's sect. 2.4 describes (metrics "computed at the grid-point level and spatially averaged"). The paper's Eq. 3, as printed, takes one square root over all days and cells together, which gives a number that is never smaller.
+- **RMSE.** Here it is the root-mean-square error over the days at each cell, then the mean over the cells. That is what the repository's code does, and what the opening of the paper's sect. 2.4 describes (metrics "computed at the grid-point level and spatially averaged"). The paper's Eq. 3, as printed, takes one square root over all days and cells together, which gives a number that is never smaller. The paper's scorecards use that pooled form, and the next section computes it for the models here.
 - **RALSD.** Here it is the repository's function, copied unchanged: each data set's power spectra are averaged over the days first, and the score is the mean over wavenumbers of the squared difference in decibels, with no square root (dB²). The paper's Eq. 5 takes the square root of the mean squared difference of the log spectra, and its text says the score is computed for each day and then averaged over the days.
 - **Mean rainfall, SDII and Rx1day.** Here each is reported as a bias: at each cell, the prediction's value over the period minus the truth's, then the mean over cells of that difference and of its absolute value. The paper scores each as the root-mean-square difference between the predicted and the true map (Table 3; sect. 2.4).
 - **Wet days.** The SDII function copied from the repository counts a day as wet at 1 mm or more, as the paper's Eq. 4 does. The Bernoulli-gamma loss in this project counts a day as wet above 1 mm.
 - **Scores the paper's table does not have.** MAE, CRPS and the Wasserstein distance are not among the paper's core metrics (Table 3). For the distribution of daily rainfall the paper uses a logarithmic histogram distance (Eq. 7), which is not computed here. The Wasserstein distance here is the quantity computed by a function in the repository.
 - **Period.** The scores here are for 1981 to 2000, the period the files hold and the one in the caption of the paper's Table 3. Other parts of the paper give 1981 to 2010 (`docs/data_notes.md`).
 
-For these reasons, and because the training choices differ, the numbers here are not comparable with those in the paper's tables, and no comparison is made.
+For these reasons the numbers in the tables above cannot be set beside the paper's as they are. The next section puts five of the scores in the paper's form and sets them beside the paper's New Zealand values, with the limits that apply.
+
+### Beside the paper's New Zealand scores
+
+The benchmark paper gives New Zealand scores for 40 entries in its Supplementary Figure S12, for the experiment and the test years used here. On the five scores that could be put in the paper's form, the models of this project are roughly comparable with those entries: their values lie in or close to the range of the paper's. A precise or detailed comparison is beyond the scope of this project, for the reasons listed under the table, and none is attempted. Nothing here ranks this project's models among the paper's, and nothing here says that a model of this project does better than one of the paper's.
+
+The scores in this table are not those of the main tables. They are computed from the same saved predictions and reduced as the paper's scorecards reduce them (`scripts/paper_form.py`). RMSE is the root of the mean squared error over all days and cells together. "Mean rainfall", "SDII" and "Rx1day" are each the root mean square over the grid cells of the map of that index's bias, in mm/day, mm/day and mm. RALSD is as in the main tables. All five are for the whole domain, and for all five a lower value is closer to the truth.
+
+| | RMSE | Mean rainfall | SDII | Rx1day | RALSD |
+|---|---|---|---|---|---|
+| The paper's 40 entries: lowest | 5.42 | 0.14 | 0.31 | 6.79 | 0.32 |
+| The paper's 40 entries: median | 6.25 | 0.405 | 1.49 | 23.6 | 24.9 |
+| The paper's 40 entries: highest | 8.66 | 1.69 | 3.45 | 44 | 376 |
+| The paper's DeepESD-IFCAv1 | 5.63 | 0.32 | 1.59 | 27.4 | 20 |
+| The paper's DeepESD_IDL | 8.66 | 0.21 | 0.64 | 28.5 | 376 |
+| The paper's ParamUNET | 5.65 | 0.51 | 1.43 | 22.5 | 93.4 |
+| Here: Climatology | 8.580 | 0.186 | 5.433 | 70.68 | 189.0 |
+| Here: DeepESD | 5.463 (0.015) | 0.306 (0.047) | 2.425 (0.084) | 27.73 (0.83) | 18.5 (1.5) |
+| Here: U-Net | 5.271 (0.016) | 0.275 (0.024) | 2.030 (0.293) | 22.83 (1.89) | 73.4 (10.7) |
+| Here: Bernoulli-gamma DeepESD | 5.703 (0.028) | 0.298 (0.034) | 1.865 (0.140) | 32.84 (1.27) | 46.5 (0.6) |
+| Here: Bernoulli-gamma U-Net | 5.440 (0.046) | 0.436 (0.100) | 1.785 (0.314) | 27.03 (2.77) | 94.1 (25.7) |
+
+- **This project's rows** give the mean of 10 runs, with the standard deviation over runs in brackets. A Bernoulli-gamma model is scored by the mean of each distribution. Climatology is the fitting years' mean map for each calendar month, and has no runs.
+- **The paper's rows** are as printed in its figure, to three significant figures, with the entries' names as printed (`docs/paper_nz_scores.csv` has all 40). The three entries shown are the closest in design to the networks here: DeepESD-IFCAv1 has the layers of this project's DeepESD, DeepESD_IDL is DeepESD trained with a Bernoulli-gamma loss, and ParamUNET is a U-Net with a Bernoulli-gamma output. They are other groups' models with their own training choices, not versions of the ones here.
+- **The second set of Bernoulli-gamma U-Net runs**, at learning rate 1e-3 (reported in a section of its own below), scores 5.420 (0.049), 0.411 (0.068), 1.627 (0.391), 24.98 (3.43) and 91.9 (17.8) in the same order.
+
+Where this project's values sit:
+
+- **RMSE.** The four networks have 5.27 to 5.70 mm/day, at the low end of the paper's range (5.42 to 8.66), and the squared-error U-Net's value is below the paper's lowest. Squared-error training aims at this score directly, and a smooth map does well on it. With the caveats below, this does not show that the U-Net is the better model.
+- **Mean rainfall.** 0.28 to 0.44 mm/day: three of the networks are below the paper's median (0.41) and one is just above it. The paper's lowest value is 0.14.
+- **SDII and Rx1day.** 1.79 to 2.42 mm/day and 22.8 to 32.8 mm. On SDII all four networks are above the paper's median (1.49), in the half of its entries that is further from the truth. On Rx1day one is just below the median (23.6) and three are above it. The paper's lowest values are 0.31 mm/day and 6.79 mm.
+- **RALSD.** DeepESD's 18.5 is below the paper's median (24.9). The other three networks have 46.5 to 94.1, in the upper part of the paper's range; the two U-Nets' maps are too smooth and the Bernoulli-gamma DeepESD's is speckled (findings 12 and 29). The paper's lowest value is 0.32.
+- **Heavy rain and spatial detail together.** The paper's entries with its lowest values on these three scores are far closer to the truth than any model here. One entry, RCMGEM-mv-orog, has 0.31 mm/day, 6.79 mm and 0.32, where the closest of this project's networks on each score has 1.79, 22.8 and 18.5.
+- **Climatology.** Its mean map has an RMSE of 8.58, close to the paper's highest value, and a mean-rainfall score of 0.19, close to the paper's lowest. A fixed map of the mean gets the mean about right and little else.
+
+What limits this table:
+
+- **The test-period rain was withheld in the paper and is not withheld here.** The paper's groups did not have the rain of the test period until their predictions were evaluated (its sect. 2.3). The files used here hold it. Each final model of this project was scored on it once, after its settings had been fixed on other years, and the extra scores in this table changed no setting (`docs/design.md`).
+- **Single submissions against means of runs.** Each of the paper's entries is one submission, and the paper does not say whether its models were trained more than once. This project's values are means of 10 runs, and the brackets show how much single runs differ.
+- **The paper's models serve more than this one case.** They cover three regions, two variables and two experiments. The models here were made and tuned for one region, one variable and one experiment.
+- **The reductions were rebuilt, not run.** They follow the paper's Table 3 and what the paper's public evaluation scripts do, as read. That code was not run here. The maps of each index come from the benchmark repository's own functions.
+- **The figure was read from the text stored in the PDF.** `docs/paper_nz_scores.csv` says how. The figure's caption and its legend disagree about which of a cell's two numbers is the score on 1981 to 2000; the legend was followed.
+- **What is not compared.** The paper's sixth score, a distance between histograms (LHD), could not be rebuilt so as to agree with the figure, and is left out. The climate-change signal, which the paper scores, is not scored in this project. The paper has no CRPS, so the score by which this project judges its distribution models has no counterpart there.
+- **Scores reflect more than the design of a network.** The paper says of its own rankings that they "reflect not only architectural choices but also differences in model selection and hyperparameter tuning" (its sect. 3.4). The same holds for any reading of this table.
+
+Sources:
+
+- The paper: Rampal et al. (2026), CORDEX-ML-Bench, [arXiv 2606.29172](https://arxiv.org/abs/2606.29172).
+- The supplement with Figure S12, and the data: [Zenodo record 20985924](https://zenodo.org/records/20985924), under the CC BY 4.0 licence.
+- The benchmark's code repository, whose functions compute the index maps: [WCRP-CORDEX/ml-benchmark](https://github.com/WCRP-CORDEX/ml-benchmark), under the MIT licence.
+- The paper's evaluation suite, which was read and not used: [jgonzalezab/cordex-bench-eval](https://github.com/jgonzalezab/cordex-bench-eval).
+
+To make the table again from the saved predictions:
+
+```bash
+uv run python scripts/paper_form.py --runs runs/deepesd-mse-p15-seed? runs/unet-mse-seed? \
+    runs/deepesd-bg-seed? runs/unet-bg-lr3e4-seed? --extra-runs runs/unet-bg-lr1e3-seed?
+```
+
+It writes `runs/paper_form.json`, which holds every run's values.
 
 ### Findings: DeepESD against climatology
 
@@ -399,7 +458,7 @@ Land only:
 - **It has 12,650,365 weights**, three times DeepESD's and 22 times the U-Net's, nearly all in the dense layer, and a run takes about three minutes where the other networks take one to two ("Cost").
 - **The two-by-two compares models as chosen, and not the losses alone.** DeepESD's two versions differ in learning rate (3e-4 and 1e-4) and in patience (15 and 30) as well as in the loss, and the U-Net's two in learning rate (1e-3 and 3e-4). Each has the settings that its own comparison and the rule gave.
 - **At learning rates of 1e-3 and above, 10 of the 15 runs in its comparison of settings gave the same output every day** (`docs/deepesd_bg_sweep.md`). None of the 20 runs at 1e-4 and 3e-4 did, the ten final runs among them. Why was not looked into.
-- **The design is not new.** The benchmark paper's DeepESD-IDL entry is DeepESD trained with a Bernoulli-gamma loss (its sect. 2.3.1). The runs here are this project's own, with settings chosen here.
+- **The design is not new.** The benchmark paper's DeepESD-IDL entry is DeepESD trained with a Bernoulli-gamma loss (its sect. 2.3.1). The runs here are this project's own, with settings chosen here. That entry's New Zealand scores are in the table under "Beside the paper's New Zealand scores" above.
 - **Calibration is checked by one average only** (finding 30), **no drawn map is a rain field** (finding 19), and **nothing has been scored on 2080 to 2099.**
 
 ### What the choice of settings can and cannot explain
@@ -752,7 +811,7 @@ Land only:
 ### What the written rule says
 
 - **By the rule, neither set does better on any score.** The rule asks for a gap clearly larger than the standard deviation over runs of either set, and an interval for the difference that does not contain zero. No gap is as large as the larger standard deviation over runs. The largest share is 0.69, for the yearly maximum over land, and for the CRPS it is 0.46 over the domain and 0.59 over land.
-- **The direction is the same on every score: the 1e-3 set is the lower, or the nearer to the truth.** Its CRPS is 1.472 against 1.477 over the domain and 2.051 against 2.073 over land; the skill is 0.434 against 0.432 and 0.487 against 0.481. The mean of its distributions is less dry (−0.144 against −0.200 mm/day over the domain) and its yearly maxima are less far below the truth (−21.71 against −24.12 mm). Every interval that exists excludes zero except the one for the MAE of the mean over the domain, so the direction does not depend on which years were in the test period.
+- **The direction is the same on every score of the distribution and of its mean: the 1e-3 set is the lower, or the nearer to the truth.** Its CRPS is 1.472 against 1.477 over the domain and 2.051 against 2.073 over land; the skill is 0.434 against 0.432 and 0.487 against 0.481. The mean of its distributions is less dry (−0.144 against −0.200 mm/day over the domain) and its yearly maxima are less far below the truth (−21.71 against −24.12 mm). Every interval that exists excludes zero except the one for the MAE of the mean over the domain, so the direction does not depend on which years were in the test period. One row goes the other way: over the domain a single draw per cell has a slightly higher MAE in the 1e-3 set (by 0.014).
 - **What the two parts of the rule say together.** The intervals come from resampling years with the same runs. The standard deviations over runs say that ten other runs of either setting could differ by more than the two sets differ here. So these 20 runs do not show that 1e-3 is the better setting, and they do not show that it is not.
 - **One run of the 1e-3 set stands apart.** The run from seed 2 is too wet where the others are too dry (0.276 mm/day over the domain; the other nine are between −0.361 and −0.070), and it has the set's highest CRPS (1.498), highest MAE and highest early-stopping loss. It worked, and it is kept in every number above.
 - **What this says about the cautious choice.** Finding 23 says that choosing 3e-4 probably cost a little on the early-stopping years, measured against the runs at 3e-3. Against 1e-3, on the test years, the cost is 0.005 mm/day of CRPS over the domain and 0.022 over land, about half of the spread between runs. How the findings above would read with the other set was not worked through; one call that rests on a narrow margin, the bias of mean rainfall against the U-Net in finding 17, would not be made with it.
