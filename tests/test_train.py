@@ -406,6 +406,11 @@ def test_usual_settings_depend_on_the_kind_of_output():
     assert usual_settings("unet", "bg") == {"lr": 3e-4, "patience": 15, "max_epochs": 300}
     assert usual_settings("deepesd", "bg") == {"lr": 1e-4, "patience": 30, "max_epochs": 300}
 
+    # The two losses of the side study, each with the settings its own
+    # comparison gave (docs/loss_study_mae_sweep.md, docs/loss_study_logmse_sweep.md).
+    assert usual_settings("unet", "mae") == {"lr": 1e-3, "patience": 30, "max_epochs": 300}
+    assert usual_settings("unet", "logmse") == {"lr": 3e-3, "patience": 30, "max_epochs": 300}
+
 
 def test_deepesd_memorises_eight_days_with_the_distribution_loss():
     """Check that DeepESD with three outputs can learn 8 days by heart.

@@ -59,14 +59,18 @@ DEFAULT_PATIENCE = {"deepesd": 15, "unet": 15}
 # kept, and are reproduced with `--lr 3e-3 --patience 30 --max-epochs 600`.
 # DeepESD of this kind gave the same output every day in some runs at 1e-3 and
 # above, so it has the lowest learning rate compared, and a patience of 30,
-# because a patience of 15 would have ended two runs in five too soon.
+# because a patience of 15 would have ended four runs in five too soon.
 BG_SETTINGS = {"unet": {"lr": 3e-4}, "deepesd": {"lr": 1e-4, "patience": 30}}
 
 # The settings of the U-Net trained with absolute error (kind "mae") and with
 # squared error on log(1 + rain) (kind "logmse"), where they differ from its
 # squared-error settings. Each was chosen on the early-stopping years in a
-# comparison of its own (docs/loss_study.md).
-LOSS_STUDY_SETTINGS: dict[str, dict[str, dict]] = {"mae": {"unet": {}}, "logmse": {"unet": {}}}
+# comparison of its own, by the rule used for the other networks
+# (docs/loss_study_mae_sweep.md, docs/loss_study_logmse_sweep.md).
+LOSS_STUDY_SETTINGS: dict[str, dict[str, dict]] = {
+    "mae": {"unet": {"lr": 1e-3, "patience": 30}},
+    "logmse": {"unet": {"lr": 3e-3, "patience": 30}},
+}
 
 
 @dataclass
