@@ -16,6 +16,7 @@ saved when the runs were scored; nothing was scored again. Produced by
 | deepesd-mse-p15 | 10 | 0.304 | 0.254 | 0.236 | 0.239 | 0.202 |
 | unet-mse | 10 | 0.390 | 0.284 | 0.342 | 0.177 | 0.118 |
 | unet-bg-lr3e4 | 10 | 0.563 | 0.470 | 0.410 | 0.285 | 0.240 |
+| deepesd-bg | 10 | 0.308 | 0.225 | 0.268 | 0.245 | 0.200 |
 
 ## Where the bias is large, and its sign over high ground
 
@@ -29,8 +30,9 @@ cells with its sign, in mm/day, for the mean map and as a range over the runs.
 | deepesd-mse-p15 | 22 | 0 to 212 | 0 | 0 to 1 | +0.29 | -0.05 to +0.50 |
 | unet-mse | 42 | 27 to 306 | 42 | 16 to 204 | +0.06 | -0.64 to +0.73 |
 | unet-bg-lr3e4 | 49 | 4 to 202 | 250 | 103 to 744 | -0.29 | -1.44 to +0.43 |
+| deepesd-bg | 0 | 0 to 100 | 0 | 0 to 32 | -0.09 | -0.43 to +0.22 |
 
 A model with one run has the same number in both columns of the first table and no
 spread between runs.
 
-Code at commit `5d495ef9dfebcf3019bdaf91f6229cb19fd98ba3`.
+Code at commit `963b3add8e8a34eba5962214c14bd3853a0ba49c`.

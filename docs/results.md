@@ -10,8 +10,11 @@ Every number here comes from the files under `runs/`; the commands that produced
 - **DeepESD**, a small convolutional network trained on squared error. Its layers are those of the training example in the benchmark's code repository: three convolutions, then one dense layer that gives every rainfall cell its own weights (4.2 million weights in all). It is not one of the benchmark paper's models: the paper's two DeepESD entries are trained with other losses (`docs/design.md`, "Models"). Trained 10 times, from seeds 0 to 9, at learning rate 3e-4.
 - **The U-Net**, a network made of convolutions throughout, so its weights are shared across positions (0.57 million weights). It works on the coarse input grid, moves its features onto the target area (`docs/unet_alignment.md`), enlarges them in two steps, and is given the terrain height. Trained on squared error, 10 times, from seeds 0 to 9, at learning rate 1e-3.
 - **The U-Net with a Bernoulli-gamma output**, the same network with three output maps in place of one (565,539 weights). For each cell and day it predicts a distribution of the rainfall and not one value: the chance that more than 1 mm falls, and the shape and scale of a gamma distribution for the amount above 1 mm on such a day. A day with 1 mm or less counts as a day with none. It is trained on the negative log-likelihood of the rain that fell (`docs/design.md`, "Losses"), 10 times, from seeds 0 to 9, at learning rate 3e-4. A Bernoulli-gamma output is not this project's idea: three of the benchmark paper's models use one. Scoring with CRPS is an addition made here; the paper names CRPS in its sect. 4.4. Below it is called the Bernoulli-gamma U-Net, and "the U-Net" alone means the one trained on squared error.
+- **DeepESD with a Bernoulli-gamma output**, the fifth model. DeepESD's dense layer gives every cell three values in place of one, and the same step as in the U-Net turns them into the chance of more than 1 mm and the shape and scale of a gamma distribution (12,650,365 weights, of which 12,632,064 are in the dense layer). It is trained on the same negative log-likelihood, 10 times, from seeds 0 to 9, at learning rate 1e-4. The design is not new: the benchmark paper's DeepESD-IDL entry is DeepESD trained with a Bernoulli-gamma loss (its sect. 2.3.1). The runs here are this project's own, with settings chosen here. Below it is called the Bernoulli-gamma DeepESD. It was added after the other four models had been scored and written up, to see what the output changes in a second network.
 
-All three networks take the day's 15 coarse input fields, and all stop training by the same rule: when the loss on the early-stopping years, 1979 to 1980, has not reached a new low for 15 epochs in a row (a patience of 15). Each network's settings were chosen on those two years (`docs/lr_sweep.md`, `docs/unet_sweep.md`, `docs/unet_bg_sweep.md`). All four models were then scored on the 7,300 days of 1981 to 2000.
+All four networks take the day's 15 coarse input fields. Three of them stop training by the same rule: when the loss on the early-stopping years, 1979 to 1980, has not reached a new low for 15 epochs in a row (a patience of 15). The Bernoulli-gamma DeepESD has a patience of 30, which the rule for choosing settings gave it. Each network's settings were chosen on those two years (`docs/lr_sweep.md`, `docs/unet_sweep.md`, `docs/unet_bg_sweep.md`, `docs/deepesd_bg_sweep.md`). All five models were then scored on the 7,300 days of 1981 to 2000.
+
+The four networks form a two-by-two: DeepESD and the U-Net, each trained with squared error and with the Bernoulli-gamma output. Findings 24 to 31 read it both ways.
 
 **DeepESD was trained twice, and this section reports the second set of runs.** Its first 10 runs stopped with a patience of 5 and were scored on the test years. A comparison made afterwards on the early-stopping years showed that this ended the runs too soon, so the network was trained again with a patience of 15 and scored once more. The first runs are kept and are reported in full under "The first DeepESD runs, with patience 5" below, with the difference between the two sets.
 
@@ -66,9 +69,26 @@ The Bernoulli-gamma U-Net:
 | unet-bg-lr3e4-seed8 | 3e-04 | 15 | 37 | 22 | 1.2496 | 84.3 |
 | unet-bg-lr3e4-seed9 | 3e-04 | 15 | 43 | 28 | 1.2497 | 98.7 |
 
-For the two networks trained on squared error the loss is the mean squared error on 1979 to 1980, in mm². For the Bernoulli-gamma U-Net it is the mean negative log-likelihood of the rain of those years under the predicted distributions; it has no simple unit, lower is better, and a prediction that ignores the day's weather scores 1.69 (`docs/unet_bg_sweep.md`). The two kinds of loss cannot be compared with each other.
+The Bernoulli-gamma DeepESD:
+
+| Run | Learning rate | Patience | Epochs run | Best epoch | Lowest early-stopping loss | Seconds |
+|---|---|---|---|---|---|---|
+| deepesd-bg-seed0 | 1e-04 | 30 | 236 | 206 | 1.2986 | 184.4 |
+| deepesd-bg-seed1 | 1e-04 | 30 | 231 | 201 | 1.3033 | 181.5 |
+| deepesd-bg-seed2 | 1e-04 | 30 | 248 | 218 | 1.3009 | 203.1 |
+| deepesd-bg-seed3 | 1e-04 | 30 | 250 | 220 | 1.3022 | 199.9 |
+| deepesd-bg-seed4 | 1e-04 | 30 | 259 | 229 | 1.2976 | 207.5 |
+| deepesd-bg-seed5 | 1e-04 | 30 | 260 | 230 | 1.2977 | 205.5 |
+| deepesd-bg-seed6 | 1e-04 | 30 | 203 | 173 | 1.3006 | 159.8 |
+| deepesd-bg-seed7 | 1e-04 | 30 | 254 | 224 | 1.2968 | 210.9 |
+| deepesd-bg-seed8 | 1e-04 | 30 | 215 | 185 | 1.2976 | 174.0 |
+| deepesd-bg-seed9 | 1e-04 | 30 | 244 | 214 | 1.2988 | 189.4 |
+
+For the two networks trained on squared error the loss is the mean squared error on 1979 to 1980, in mm². For the two Bernoulli-gamma networks it is the mean negative log-likelihood of the rain of those years under the predicted distributions; it has no simple unit, lower is better, and a prediction that ignores the day's weather scores 1.69 (`docs/unet_bg_sweep.md`). The two kinds of loss cannot be compared with each other.
 
 No run reached the limit of 300 epochs, though the longest, a DeepESD run, stopped at 275. DeepESD's runs took 176 to 275 epochs and reached a lowest loss of 27.17 to 27.73 (mean 27.41). The U-Net's took 38 to 60 epochs and reached 24.88 to 25.40 (mean 25.08). Both agree with the comparison of settings made beforehand, where the same settings gave 27.46 and 25.05. The Bernoulli-gamma U-Net's runs took 36 to 44 epochs and reached 1.2435 to 1.2557 (mean 1.2492, against 1.2488 in its comparison of settings). None of its ten runs failed. A seed here labels a run and does not fix it: on the graphics card the same seed does not give exactly the same run twice (`docs/lr_sweep.md`).
+
+The Bernoulli-gamma DeepESD's runs took 203 to 260 epochs and reached 1.2968 to 1.3033 (mean 1.2994, against 1.3005 in its comparison of settings, `docs/deepesd_bg_sweep.md`). None reached the limit, and none failed. Its loss is higher than the Bernoulli-gamma U-Net's in every run.
 
 ### Scores
 
@@ -81,84 +101,84 @@ How to read the tables:
 - **When one network is said to do better than another.** Only when two things hold: the gap between them is clearly larger than the SD over runs of either, and the interval for the difference does not contain zero. The first guards against the luck of a training run, the second against the luck of the test years. "Clearly larger" is meant strictly: a gap within a tenth of the spread it is compared with counts as equal to it, and not as larger.
 - The Wasserstein distance and RALSD have no interval, because recomputing them needs every day's whole map for each resampled period.
 - For climatology, MAE and RMSE score its mean map, and CRPS scores its ensemble. DeepESD and the U-Net predict a single value, and the CRPS of a single value is its absolute error, so their CRPS rows equal their MAE rows.
-- For the Bernoulli-gamma U-Net, every row from MAE to RALSD scores the mean of each cell's predicted distribution, and the two CRPS rows score the distribution itself. Its CRPS is estimated from 1,000 random draws at every cell and day, with the estimator used for climatology's ensemble. That estimator scores a finite set of draws slightly too high: here by 0.0013 mm/day over the domain and 0.0019 over land, measured for every run. The number of draws and their seed were fixed on the early-stopping years (`docs/crps_draws.md`).
+- For the two Bernoulli-gamma networks, every row from MAE to RALSD scores the mean of each cell's predicted distribution, and the two CRPS rows score the distribution itself. Their CRPS is estimated from 1,000 random draws at every cell and day, with the estimator used for climatology's ensemble. That estimator scores a finite set of draws slightly too high: here by 0.0013 to 0.0014 mm/day over the domain and 0.0019 to 0.0020 over land, measured for every run. The number of draws and their seed were fixed on the early-stopping years (`docs/crps_draws.md`).
 - Two squared errors appear in this project, and they differ a little. The loss in a run's training record (`history.csv`, and the "Training runs" tables above) is computed on the network's raw outputs, which can be negative. Every score in the "Scores" tables is computed after negative outputs have been set to 0, because rain cannot be negative.
 - RALSD is computed by the benchmark's function, copied unchanged, and it has properties worth knowing. Each map's power spectrum is averaged over rings of equal distance from the centre of the spectrum, 90 rings on this grid. The score is the mean over the rings of the squared difference, in decibels, between the two averaged spectra; no square root is taken, hence dB². Every ring counts equally, including rings 64 to 89, which exist only along the grid's diagonals and hold the finest scales (down to about 1.4 cells). The rings are centred half a cell away from the zero-frequency point, the maps are not tapered at their edges before the transform, and missing values would be set to 0 (there are none here). A map with too little fine detail and a map with cell-to-cell noise both raise the score. `docs/spectrum_check.md` shows, for each run, which scales its score comes from and in which direction.
 
 **Whole domain** (128 × 128 cells, of which 83% are sea)
 
-| Score | Climatology | DeepESD, mean of 10 runs | SD over runs | U-Net, mean of 10 runs | SD over runs | Bernoulli-gamma U-Net, mean of 10 runs | SD over runs |
-|---|---|---|---|---|---|---|---|
-| MAE (mm/day) | 4.262 [4.197, 4.325] | 2.361 [2.298, 2.421] | 0.0197 | 2.082 [2.024, 2.136] | 0.0304 | 2.037 [1.979, 2.092] | 0.0344 |
-| RMSE (mm/day) | 7.917 [7.697, 8.112] | 5.238 [5.073, 5.389] | 0.0133 | 5.057 [4.898, 5.200] | 0.0126 | 5.183 [5.019, 5.331] | 0.0301 |
-| Bias of mean rainfall (mm/day) | 0.071 [−0.010, 0.161] | 0.194 [0.170, 0.215] | 0.0562 | −0.031 [−0.056, −0.008] | 0.0848 | −0.200 [−0.227, −0.177] | 0.1534 |
-| Mean absolute bias of mean rainfall (mm/day) | 0.123 [0.108, 0.203] | 0.239 [0.230, 0.259] | 0.0370 | 0.177 [0.177, 0.194] | 0.0241 | 0.285 [0.274, 0.307] | 0.0857 |
-| Bias of SDII (mm/day) | −5.269 [−5.439, −5.096] | −2.326 [−2.422, −2.238] | 0.0850 | −1.914 [−1.981, −1.853] | 0.2942 | −1.593 [−1.674, −1.522] | 0.3112 |
-| Mean absolute bias of SDII (mm/day) | 5.269 [5.096, 5.439] | 2.326 [2.238, 2.422] | 0.0850 | 1.916 [1.855, 1.983] | 0.2924 | 1.599 [1.529, 1.679] | 0.3059 |
-| Bias of Rx1day (mm) | −66.80 [−68.93, −64.61] | −26.12 [−27.50, −24.92] | 0.815 | −20.47 [−21.56, −19.53] | 1.973 | −24.12 [−25.44, −22.97] | 2.732 |
-| Mean absolute bias of Rx1day (mm) | 66.80 [64.61, 68.93] | 26.12 [24.92, 27.51] | 0.815 | 20.57 [19.67, 21.69] | 1.919 | 24.13 [23.00, 25.46] | 2.720 |
-| Wasserstein distance (mm/day) | 3.389 | 0.916 | 0.0282 | 0.662 | 0.1019 | 0.615 | 0.0644 |
-| RALSD (dB²) | 189.0 | 18.5 | 1.49 | 73.4 | 10.69 | 94.1 | 25.71 |
-| CRPS (mm/day) | 2.600 [2.530, 2.665] | 2.361 [2.298, 2.421] | 0.0197 | 2.082 [2.024, 2.136] | 0.0304 | 1.477 [1.436, 1.517] | 0.0090 |
-| CRPS skill against climatology | 0.000 [0.000, 0.000] | 0.092 [0.083, 0.101] | 0.0076 | 0.199 [0.191, 0.207] | 0.0117 | 0.432 [0.427, 0.437] | 0.0035 |
+| Score | Climatology | DeepESD, mean of 10 runs | SD over runs | U-Net, mean of 10 runs | SD over runs | Bernoulli-gamma U-Net, mean of 10 runs | SD over runs | Bernoulli-gamma DeepESD, mean of 10 runs | SD over runs |
+|---|---|---|---|---|---|---|---|---|---|
+| MAE (mm/day) | 4.262 [4.197, 4.325] | 2.361 [2.298, 2.421] | 0.0197 | 2.082 [2.024, 2.136] | 0.0304 | 2.037 [1.979, 2.092] | 0.0344 | 2.147 [2.087, 2.204] | 0.0187 |
+| RMSE (mm/day) | 7.917 [7.697, 8.112] | 5.238 [5.073, 5.389] | 0.0133 | 5.057 [4.898, 5.200] | 0.0126 | 5.183 [5.019, 5.331] | 0.0301 | 5.455 [5.274, 5.616] | 0.0275 |
+| Bias of mean rainfall (mm/day) | 0.071 [−0.010, 0.161] | 0.194 [0.170, 0.215] | 0.0562 | −0.031 [−0.056, −0.008] | 0.0848 | −0.200 [−0.227, −0.177] | 0.1534 | −0.188 [−0.227, −0.151] | 0.0657 |
+| Mean absolute bias of mean rainfall (mm/day) | 0.123 [0.108, 0.203] | 0.239 [0.230, 0.259] | 0.0370 | 0.177 [0.177, 0.194] | 0.0241 | 0.285 [0.274, 0.307] | 0.0857 | 0.245 [0.226, 0.279] | 0.0361 |
+| Bias of SDII (mm/day) | −5.269 [−5.439, −5.096] | −2.326 [−2.422, −2.238] | 0.0850 | −1.914 [−1.981, −1.853] | 0.2942 | −1.593 [−1.674, −1.522] | 0.3112 | −1.762 [−1.873, −1.662] | 0.1421 |
+| Mean absolute bias of SDII (mm/day) | 5.269 [5.096, 5.439] | 2.326 [2.238, 2.422] | 0.0850 | 1.916 [1.855, 1.983] | 0.2924 | 1.599 [1.529, 1.679] | 0.3059 | 1.762 [1.662, 1.873] | 0.1421 |
+| Bias of Rx1day (mm) | −66.80 [−68.93, −64.61] | −26.12 [−27.50, −24.92] | 0.815 | −20.47 [−21.56, −19.53] | 1.973 | −24.12 [−25.44, −22.97] | 2.732 | −30.89 [−32.80, −29.09] | 1.280 |
+| Mean absolute bias of Rx1day (mm) | 66.80 [64.61, 68.93] | 26.12 [24.92, 27.51] | 0.815 | 20.57 [19.67, 21.69] | 1.919 | 24.13 [23.00, 25.46] | 2.720 | 30.89 [29.09, 32.80] | 1.280 |
+| Wasserstein distance (mm/day) | 3.389 | 0.916 | 0.0282 | 0.662 | 0.1019 | 0.615 | 0.0644 | 0.770 | 0.0286 |
+| RALSD (dB²) | 189.0 | 18.5 | 1.49 | 73.4 | 10.69 | 94.1 | 25.71 | 46.5 | 0.57 |
+| CRPS (mm/day) | 2.600 [2.530, 2.665] | 2.361 [2.298, 2.421] | 0.0197 | 2.082 [2.024, 2.136] | 0.0304 | 1.477 [1.436, 1.517] | 0.0090 | 1.556 [1.512, 1.600] | 0.0077 |
+| CRPS skill against climatology | 0.000 [0.000, 0.000] | 0.092 [0.083, 0.101] | 0.0076 | 0.199 [0.191, 0.207] | 0.0117 | 0.432 [0.427, 0.437] | 0.0035 | 0.401 [0.396, 0.408] | 0.0030 |
 
-| Score | DeepESD minus climatology | U-Net minus climatology | U-Net minus DeepESD | Bernoulli-gamma U-Net minus climatology | Bernoulli-gamma U-Net minus U-Net |
-|---|---|---|---|---|---|
-| MAE (mm/day) | −1.901 [−1.937, −1.864] | −2.180 [−2.217, −2.141] | −0.279 [−0.288, −0.270] | −2.224 [−2.261, −2.187] | −0.045 [−0.048, −0.042] |
-| RMSE (mm/day) | −2.679 [−2.747, −2.599] | −2.860 [−2.933, −2.775] | −0.182 [−0.195, −0.167] | −2.734 [−2.801, −2.658] | 0.126 [0.114, 0.136] |
-| Bias of mean rainfall (mm/day) | 0.123 [0.034, 0.203] | −0.103 [−0.190, −0.024] | −0.225 [−0.235, −0.215] | −0.272 [−0.356, −0.195] | −0.169 [−0.177, −0.161] |
-| Mean absolute bias of mean rainfall (mm/day) | 0.116 [0.039, 0.140] | 0.053 [−0.022, 0.079] | −0.062 [−0.076, −0.040] | 0.161 [0.079, 0.187] | 0.108 [0.093, 0.117] |
-| Bias of SDII (mm/day) | 2.943 [2.831, 3.043] | 3.355 [3.218, 3.490] | 0.412 [0.356, 0.469] | 3.676 [3.540, 3.808] | 0.321 [0.297, 0.344] |
-| Mean absolute bias of SDII (mm/day) | −2.943 [−3.043, −2.831] | −3.353 [−3.488, −3.216] | −0.410 [−0.467, −0.354] | −3.669 [−3.801, −3.533] | −0.316 [−0.338, −0.293] |
-| Bias of Rx1day (mm) | 40.69 [39.28, 42.07] | 46.33 [44.62, 47.81] | 5.64 [5.08, 6.24] | 42.69 [41.06, 44.15] | −3.64 [−4.24, −3.07] |
-| Mean absolute bias of Rx1day (mm) | −40.69 [−42.07, −39.28] | −46.23 [−47.67, −44.48] | −5.55 [−6.09, −4.94] | −42.68 [−44.12, −41.03] | 3.56 [2.96, 4.12] |
-| Wasserstein distance (mm/day) | −2.474 | −2.728 | −0.254 | −2.775 | −0.047 |
-| RALSD (dB²) | −170.5 | −115.5 | 54.9 | −94.9 | 20.7 |
-| CRPS (mm/day) | −0.240 [−0.265, −0.213] | −0.519 [−0.544, −0.492] | −0.279 [−0.288, −0.270] | −1.123 [−1.154, −1.090] | −0.605 [−0.621, −0.588] |
-| CRPS skill against climatology | 0.092 [0.083, 0.101] | 0.199 [0.191, 0.207] | 0.107 [0.104, 0.111] | 0.432 [0.427, 0.437] | 0.233 [0.229, 0.236] |
+| Score | DeepESD minus climatology | U-Net minus climatology | U-Net minus DeepESD | Bernoulli-gamma U-Net minus climatology | Bernoulli-gamma U-Net minus U-Net | Bernoulli-gamma DeepESD minus climatology | Bernoulli-gamma DeepESD minus DeepESD | Bernoulli-gamma DeepESD minus Bernoulli-gamma U-Net |
+|---|---|---|---|---|---|---|---|---|
+| MAE (mm/day) | −1.901 [−1.937, −1.864] | −2.180 [−2.217, −2.141] | −0.279 [−0.288, −0.270] | −2.224 [−2.261, −2.187] | −0.045 [−0.048, −0.042] | −2.114 [−2.151, −2.077] | −0.214 [−0.220, −0.207] | 0.110 [0.104, 0.116] |
+| RMSE (mm/day) | −2.679 [−2.747, −2.599] | −2.860 [−2.933, −2.775] | −0.182 [−0.195, −0.167] | −2.734 [−2.801, −2.658] | 0.126 [0.114, 0.136] | −2.462 [−2.525, −2.396] | 0.217 [0.192, 0.236] | 0.272 [0.247, 0.293] |
+| Bias of mean rainfall (mm/day) | 0.123 [0.034, 0.203] | −0.103 [−0.190, −0.024] | −0.225 [−0.235, −0.215] | −0.272 [−0.356, −0.195] | −0.169 [−0.177, −0.161] | −0.259 [−0.343, −0.185] | −0.382 [−0.403, −0.361] | 0.013 [−0.004, 0.030] |
+| Mean absolute bias of mean rainfall (mm/day) | 0.116 [0.039, 0.140] | 0.053 [−0.022, 0.079] | −0.062 [−0.076, −0.040] | 0.161 [0.079, 0.187] | 0.108 [0.093, 0.117] | 0.122 [0.040, 0.148] | 0.006 [−0.029, 0.045] | −0.040 [−0.053, −0.025] |
+| Bias of SDII (mm/day) | 2.943 [2.831, 3.043] | 3.355 [3.218, 3.490] | 0.412 [0.356, 0.469] | 3.676 [3.540, 3.808] | 0.321 [0.297, 0.344] | 3.507 [3.377, 3.635] | 0.564 [0.509, 0.619] | −0.169 [−0.211, −0.129] |
+| Mean absolute bias of SDII (mm/day) | −2.943 [−3.043, −2.831] | −3.353 [−3.488, −3.216] | −0.410 [−0.467, −0.354] | −3.669 [−3.801, −3.533] | −0.316 [−0.338, −0.293] | −3.507 [−3.635, −3.377] | −0.564 [−0.619, −0.509] | 0.163 [0.122, 0.205] |
+| Bias of Rx1day (mm) | 40.69 [39.28, 42.07] | 46.33 [44.62, 47.81] | 5.64 [5.08, 6.24] | 42.69 [41.06, 44.15] | −3.64 [−4.24, −3.07] | 35.92 [34.68, 37.13] | −4.77 [−5.68, −3.89] | −6.77 [−7.69, −5.86] |
+| Mean absolute bias of Rx1day (mm) | −40.69 [−42.07, −39.28] | −46.23 [−47.67, −44.48] | −5.55 [−6.09, −4.94] | −42.68 [−44.12, −41.03] | 3.56 [2.96, 4.12] | −35.92 [−37.13, −34.68] | 4.77 [3.89, 5.68] | 6.76 [5.83, 7.66] |
+| Wasserstein distance (mm/day) | −2.474 | −2.728 | −0.254 | −2.775 | −0.047 | −2.619 | −0.146 | 0.155 |
+| RALSD (dB²) | −170.5 | −115.5 | 54.9 | −94.9 | 20.7 | −142.4 | 28.0 | −47.6 |
+| CRPS (mm/day) | −0.240 [−0.265, −0.213] | −0.519 [−0.544, −0.492] | −0.279 [−0.288, −0.270] | −1.123 [−1.154, −1.090] | −0.605 [−0.621, −0.588] | −1.044 [−1.073, −1.012] | −0.804 [−0.823, −0.785] | 0.079 [0.074, 0.085] |
+| CRPS skill against climatology | 0.092 [0.083, 0.101] | 0.199 [0.191, 0.207] | 0.107 [0.104, 0.111] | 0.432 [0.427, 0.437] | 0.233 [0.229, 0.236] | 0.401 [0.396, 0.408] | 0.309 [0.305, 0.314] | −0.031 [−0.032, −0.029] |
 
 **Land only** (2,804 cells, 17% of the domain)
 
-| Score | Climatology | DeepESD, mean of 10 runs | SD over runs | U-Net, mean of 10 runs | SD over runs | Bernoulli-gamma U-Net, mean of 10 runs | SD over runs |
-|---|---|---|---|---|---|---|---|
-| MAE (mm/day) | 6.435 [6.349, 6.519] | 3.263 [3.183, 3.341] | 0.0302 | 2.906 [2.830, 2.979] | 0.0479 | 2.906 [2.828, 2.982] | 0.0574 |
-| RMSE (mm/day) | 10.885 [10.635, 11.102] | 6.570 [6.393, 6.734] | 0.0270 | 6.294 [6.123, 6.449] | 0.0497 | 6.589 [6.417, 6.742] | 0.1011 |
-| Bias of mean rainfall (mm/day) | 0.116 [−0.025, 0.264] | 0.252 [0.223, 0.281] | 0.0952 | −0.034 [−0.059, −0.008] | 0.1621 | −0.273 [−0.304, −0.243] | 0.3119 |
-| Mean absolute bias of mean rainfall (mm/day) | 0.237 [0.139, 0.404] | 0.304 [0.292, 0.332] | 0.0664 | 0.390 [0.383, 0.408] | 0.0474 | 0.563 [0.547, 0.589] | 0.1251 |
-| Bias of SDII (mm/day) | −5.712 [−5.894, −5.522] | −2.643 [−2.743, −2.548] | 0.0859 | −2.198 [−2.278, −2.122] | 0.4390 | −2.204 [−2.302, −2.112] | 0.4333 |
-| Mean absolute bias of SDII (mm/day) | 5.712 [5.522, 5.894] | 2.643 [2.548, 2.743] | 0.0859 | 2.207 [2.134, 2.286] | 0.4307 | 2.240 [2.153, 2.336] | 0.4015 |
-| Bias of Rx1day (mm) | −83.05 [−85.40, −80.50] | −28.55 [−29.66, −27.52] | 0.905 | −21.72 [−22.91, −20.54] | 3.704 | −29.17 [−30.60, −27.81] | 3.913 |
-| Mean absolute bias of Rx1day (mm) | 83.05 [80.50, 85.40] | 28.55 [27.53, 29.66] | 0.905 | 22.25 [21.29, 23.51] | 2.968 | 29.22 [27.94, 30.66] | 3.864 |
-| Wasserstein distance (mm/day) | 4.118 | 1.145 | 0.0418 | 0.823 | 0.1711 | 0.925 | 0.1600 |
-| CRPS (mm/day) | 3.994 [3.897, 4.084] | 3.263 [3.183, 3.341] | 0.0302 | 2.906 [2.830, 2.979] | 0.0479 | 2.073 [2.018, 2.127] | 0.0372 |
-| CRPS skill against climatology | 0.000 [0.000, 0.000] | 0.183 [0.176, 0.191] | 0.0076 | 0.273 [0.266, 0.279] | 0.0120 | 0.481 [0.477, 0.485] | 0.0093 |
+| Score | Climatology | DeepESD, mean of 10 runs | SD over runs | U-Net, mean of 10 runs | SD over runs | Bernoulli-gamma U-Net, mean of 10 runs | SD over runs | Bernoulli-gamma DeepESD, mean of 10 runs | SD over runs |
+|---|---|---|---|---|---|---|---|---|---|
+| MAE (mm/day) | 6.435 [6.349, 6.519] | 3.263 [3.183, 3.341] | 0.0302 | 2.906 [2.830, 2.979] | 0.0479 | 2.906 [2.828, 2.982] | 0.0574 | 2.991 [2.911, 3.067] | 0.0291 |
+| RMSE (mm/day) | 10.885 [10.635, 11.102] | 6.570 [6.393, 6.734] | 0.0270 | 6.294 [6.123, 6.449] | 0.0497 | 6.589 [6.417, 6.742] | 0.1011 | 6.744 [6.558, 6.911] | 0.0404 |
+| Bias of mean rainfall (mm/day) | 0.116 [−0.025, 0.264] | 0.252 [0.223, 0.281] | 0.0952 | −0.034 [−0.059, −0.008] | 0.1621 | −0.273 [−0.304, −0.243] | 0.3119 | −0.169 [−0.212, −0.130] | 0.1148 |
+| Mean absolute bias of mean rainfall (mm/day) | 0.237 [0.139, 0.404] | 0.304 [0.292, 0.332] | 0.0664 | 0.390 [0.383, 0.408] | 0.0474 | 0.563 [0.547, 0.589] | 0.1251 | 0.308 [0.286, 0.350] | 0.0442 |
+| Bias of SDII (mm/day) | −5.712 [−5.894, −5.522] | −2.643 [−2.743, −2.548] | 0.0859 | −2.198 [−2.278, −2.122] | 0.4390 | −2.204 [−2.302, −2.112] | 0.4333 | −2.109 [−2.212, −2.013] | 0.1973 |
+| Mean absolute bias of SDII (mm/day) | 5.712 [5.522, 5.894] | 2.643 [2.548, 2.743] | 0.0859 | 2.207 [2.134, 2.286] | 0.4307 | 2.240 [2.153, 2.336] | 0.4015 | 2.109 [2.014, 2.213] | 0.1968 |
+| Bias of Rx1day (mm) | −83.05 [−85.40, −80.50] | −28.55 [−29.66, −27.52] | 0.905 | −21.72 [−22.91, −20.54] | 3.704 | −29.17 [−30.60, −27.81] | 3.913 | −32.43 [−33.99, −30.86] | 1.754 |
+| Mean absolute bias of Rx1day (mm) | 83.05 [80.50, 85.40] | 28.55 [27.53, 29.66] | 0.905 | 22.25 [21.29, 23.51] | 2.968 | 29.22 [27.94, 30.66] | 3.864 | 32.43 [30.87, 34.00] | 1.754 |
+| Wasserstein distance (mm/day) | 4.118 | 1.145 | 0.0418 | 0.823 | 0.1711 | 0.925 | 0.1600 | 0.994 | 0.0573 |
+| CRPS (mm/day) | 3.994 [3.897, 4.084] | 3.263 [3.183, 3.341] | 0.0302 | 2.906 [2.830, 2.979] | 0.0479 | 2.073 [2.018, 2.127] | 0.0372 | 2.128 [2.071, 2.185] | 0.0135 |
+| CRPS skill against climatology | 0.000 [0.000, 0.000] | 0.183 [0.176, 0.191] | 0.0076 | 0.273 [0.266, 0.279] | 0.0120 | 0.481 [0.477, 0.485] | 0.0093 | 0.467 [0.462, 0.472] | 0.0034 |
 
-| Score | DeepESD minus climatology | U-Net minus climatology | U-Net minus DeepESD | Bernoulli-gamma U-Net minus climatology | Bernoulli-gamma U-Net minus U-Net |
-|---|---|---|---|---|---|
-| MAE (mm/day) | −3.172 [−3.218, −3.129] | −3.529 [−3.578, −3.483] | −0.358 [−0.370, −0.344] | −3.529 [−3.577, −3.483] | 0.001 [−0.009, 0.010] |
-| RMSE (mm/day) | −4.315 [−4.423, −4.200] | −4.591 [−4.697, −4.478] | −0.276 [−0.300, −0.251] | −4.296 [−4.389, −4.193] | 0.295 [0.266, 0.324] |
-| Bias of mean rainfall (mm/day) | 0.136 [−0.006, 0.273] | −0.150 [−0.293, −0.012] | −0.285 [−0.304, −0.263] | −0.389 [−0.530, −0.253] | −0.239 [−0.254, −0.224] |
-| Mean absolute bias of mean rainfall (mm/day) | 0.066 [−0.094, 0.176] | 0.152 [−0.013, 0.261] | 0.086 [0.055, 0.111] | 0.326 [0.155, 0.436] | 0.173 [0.160, 0.184] |
-| Bias of SDII (mm/day) | 3.069 [2.918, 3.212] | 3.514 [3.361, 3.665] | 0.445 [0.385, 0.506] | 3.508 [3.373, 3.642] | −0.006 [−0.052, 0.035] |
-| Mean absolute bias of SDII (mm/day) | −3.069 [−3.212, −2.918] | −3.505 [−3.653, −3.351] | −0.436 [−0.495, −0.375] | −3.472 [−3.603, −3.338] | 0.033 [−0.007, 0.078] |
-| Bias of Rx1day (mm) | 54.50 [52.22, 56.86] | 61.33 [59.40, 63.19] | 6.83 [5.68, 7.95] | 53.88 [51.78, 56.02] | −7.45 [−8.58, −6.31] |
-| Mean absolute bias of Rx1day (mm) | −54.50 [−56.85, −52.22] | −60.80 [−62.56, −58.70] | −6.30 [−7.24, −5.09] | −53.83 [−55.92, −51.70] | 6.97 [5.78, 7.97] |
-| Wasserstein distance (mm/day) | −2.972 | −3.294 | −0.322 | −3.193 | 0.101 |
-| CRPS (mm/day) | −0.731 [−0.769, −0.697] | −1.089 [−1.126, −1.054] | −0.358 [−0.370, −0.344] | −1.921 [−1.965, −1.876] | −0.833 [−0.854, −0.812] |
-| CRPS skill against climatology | 0.183 [0.176, 0.191] | 0.273 [0.266, 0.279] | 0.090 [0.086, 0.093] | 0.481 [0.477, 0.485] | 0.209 [0.205, 0.212] |
+| Score | DeepESD minus climatology | U-Net minus climatology | U-Net minus DeepESD | Bernoulli-gamma U-Net minus climatology | Bernoulli-gamma U-Net minus U-Net | Bernoulli-gamma DeepESD minus climatology | Bernoulli-gamma DeepESD minus DeepESD | Bernoulli-gamma DeepESD minus Bernoulli-gamma U-Net |
+|---|---|---|---|---|---|---|---|---|
+| MAE (mm/day) | −3.172 [−3.218, −3.129] | −3.529 [−3.578, −3.483] | −0.358 [−0.370, −0.344] | −3.529 [−3.577, −3.483] | 0.001 [−0.009, 0.010] | −3.444 [−3.493, −3.398] | −0.272 [−0.282, −0.262] | 0.085 [0.073, 0.096] |
+| RMSE (mm/day) | −4.315 [−4.423, −4.200] | −4.591 [−4.697, −4.478] | −0.276 [−0.300, −0.251] | −4.296 [−4.389, −4.193] | 0.295 [0.266, 0.324] | −4.141 [−4.238, −4.042] | 0.174 [0.148, 0.198] | 0.155 [0.118, 0.189] |
+| Bias of mean rainfall (mm/day) | 0.136 [−0.006, 0.273] | −0.150 [−0.293, −0.012] | −0.285 [−0.304, −0.263] | −0.389 [−0.530, −0.253] | −0.239 [−0.254, −0.224] | −0.285 [−0.425, −0.151] | −0.421 [−0.449, −0.394] | 0.104 [0.078, 0.128] |
+| Mean absolute bias of mean rainfall (mm/day) | 0.066 [−0.094, 0.176] | 0.152 [−0.013, 0.261] | 0.086 [0.055, 0.111] | 0.326 [0.155, 0.436] | 0.173 [0.160, 0.184] | 0.071 [−0.078, 0.166] | 0.004 [−0.040, 0.051] | −0.255 [−0.281, −0.221] |
+| Bias of SDII (mm/day) | 3.069 [2.918, 3.212] | 3.514 [3.361, 3.665] | 0.445 [0.385, 0.506] | 3.508 [3.373, 3.642] | −0.006 [−0.052, 0.035] | 3.603 [3.462, 3.739] | 0.534 [0.470, 0.596] | 0.095 [0.044, 0.147] |
+| Mean absolute bias of SDII (mm/day) | −3.069 [−3.212, −2.918] | −3.505 [−3.653, −3.351] | −0.436 [−0.495, −0.375] | −3.472 [−3.603, −3.338] | 0.033 [−0.007, 0.078] | −3.602 [−3.738, −3.461] | −0.534 [−0.595, −0.469] | −0.131 [−0.185, −0.081] |
+| Bias of Rx1day (mm) | 54.50 [52.22, 56.86] | 61.33 [59.40, 63.19] | 6.83 [5.68, 7.95] | 53.88 [51.78, 56.02] | −7.45 [−8.58, −6.31] | 50.62 [48.76, 52.38] | −3.88 [−5.40, −2.42] | −3.26 [−4.58, −2.07] |
+| Mean absolute bias of Rx1day (mm) | −54.50 [−56.85, −52.22] | −60.80 [−62.56, −58.70] | −6.30 [−7.24, −5.09] | −53.83 [−55.92, −51.70] | 6.97 [5.78, 7.97] | −50.62 [−52.38, −48.75] | 3.88 [2.43, 5.40] | 3.21 [1.99, 4.49] |
+| Wasserstein distance (mm/day) | −2.972 | −3.294 | −0.322 | −3.193 | 0.101 | −3.124 | −0.151 | 0.069 |
+| CRPS (mm/day) | −0.731 [−0.769, −0.697] | −1.089 [−1.126, −1.054] | −0.358 [−0.370, −0.344] | −1.921 [−1.965, −1.876] | −0.833 [−0.854, −0.812] | −1.866 [−1.910, −1.820] | −1.135 [−1.157, −1.112] | 0.056 [0.047, 0.064] |
+| CRPS skill against climatology | 0.183 [0.176, 0.191] | 0.273 [0.266, 0.279] | 0.090 [0.086, 0.093] | 0.481 [0.477, 0.485] | 0.209 [0.205, 0.212] | 0.467 [0.462, 0.472] | 0.284 [0.281, 0.287] | −0.014 [−0.016, −0.012] |
 
 **Scores that only a distribution has**
 
-| Score | Whole domain: Bernoulli-gamma U-Net | SD over runs | Whole domain: climatology | Land: Bernoulli-gamma U-Net | SD over runs | Land: climatology |
-|---|---|---|---|---|---|---|
-| CRPS (mm/day) | 1.477 | 0.0090 | 2.600 | 2.073 | 0.0372 | 3.994 |
-| Part of the CRPS: the amount by which 1,000 draws score it too high (mm/day) | 0.0013 | 0.00007 | – | 0.0019 | 0.00011 | – |
-| Part of the CRPS: what it costs to count amounts of 1 mm or less as none (mm/day) | 0.060 | 0.0026 | – | 0.037 | 0.0038 | – |
-| MAE of the distribution's mean (mm/day) | 2.037 | 0.0344 | 4.262 | 2.906 | 0.0574 | 6.435 |
-| MAE of the distribution's median (mm/day) | 1.984 | 0.0123 | – | 2.822 | 0.0517 | – |
-| Mean predicted chance of more than 1 mm | 0.355 | 0.0065 | 0.368 | 0.432 | 0.0122 | 0.444 |
-| Share of days with more than 1 mm | 0.353 | – | 0.353 | 0.430 | – | 0.430 |
-| Mean absolute difference between those two, cell by cell | 0.014 | 0.0014 | 0.017 | 0.025 | 0.0028 | 0.018 |
+| Score | Whole domain: Bernoulli-gamma U-Net | SD over runs | Whole domain: Bernoulli-gamma DeepESD | SD over runs | Whole domain: climatology | Land: Bernoulli-gamma U-Net | SD over runs | Land: Bernoulli-gamma DeepESD | SD over runs | Land: climatology |
+|---|---|---|---|---|---|---|---|---|---|---|
+| CRPS (mm/day) | 1.477 | 0.0090 | 1.556 | 0.0077 | 2.600 | 2.073 | 0.0372 | 2.128 | 0.0135 | 3.994 |
+| Part of the CRPS: the amount by which 1,000 draws score it too high (mm/day) | 0.0013 | 0.00007 | 0.0014 | 0.00002 | – | 0.0019 | 0.00011 | 0.0020 | 0.00004 | – |
+| Part of the CRPS: what it costs to count amounts of 1 mm or less as none (mm/day) | 0.060 | 0.0026 | 0.060 | 0.0008 | – | 0.037 | 0.0038 | 0.037 | 0.0007 | – |
+| MAE of the distribution's mean (mm/day) | 2.037 | 0.0344 | 2.147 | 0.0187 | 4.262 | 2.906 | 0.0574 | 2.991 | 0.0291 | 6.435 |
+| MAE of the distribution's median (mm/day) | 1.984 | 0.0123 | 2.073 | 0.0096 | – | 2.822 | 0.0517 | 2.877 | 0.0178 | – |
+| Mean predicted chance of more than 1 mm | 0.355 | 0.0065 | 0.355 | 0.0019 | 0.368 | 0.432 | 0.0122 | 0.431 | 0.0020 | 0.444 |
+| Share of days with more than 1 mm | 0.353 | – | 0.353 | – | 0.353 | 0.430 | – | 0.430 | – | 0.430 |
+| Mean absolute difference between those two, cell by cell | 0.014 | 0.0014 | 0.011 | 0.0008 | 0.017 | 0.025 | 0.0028 | 0.013 | 0.0011 | 0.018 |
 
 - Climatology's CRPS is its ensemble's, and its MAE is its mean map's. Its "predicted chance" is the share of days with more than 1 mm among the fitting years' days of the same calendar month.
 - The median is the single value with the lowest expected absolute error under a distribution, so its MAE shows what one value chosen for that score can reach.
@@ -166,36 +186,36 @@ How to read the tables:
 
 **Single values against single random draws**
 
-A model that has a distribution can also be scored on one random draw from it for every cell and day. For the Bernoulli-gamma U-Net a draw is no rain with the chance the network gives for that, and otherwise 1 mm plus a draw from the cell's gamma distribution. For climatology a draw is the rain of one randomly chosen day of the same calendar month in the fitting years, chosen separately for every cell. Five such sets of maps are scored for each run and for climatology; the table gives the mean over them (and over the 10 runs). The scores of one run's five sets differ very little: their standard deviation is 0.03 mm for the bias of Rx1day over the domain, where the runs differ by 3.5 mm.
+A model that has a distribution can also be scored on one random draw from it for every cell and day. For a Bernoulli-gamma network a draw is no rain with the chance the network gives for that, and otherwise 1 mm plus a draw from the cell's gamma distribution. For climatology a draw is the rain of one randomly chosen day of the same calendar month in the fitting years, chosen separately for every cell. Five such sets of maps are scored for each run and for climatology; the table gives the mean over them (and over the 10 runs). The scores of one run's five sets differ very little: their standard deviation is 0.03 mm for the bias of Rx1day over the domain, where the runs differ by 3.5 mm.
 
 **Every cell is drawn on its own, without regard to its neighbours or to the day before. A map of draws is therefore not a rain field**, and these columns say nothing about spatial structure, area totals or runs of wet days (finding 19). The table has no intervals; the paired intervals quoted in the findings are in `runs/summary_test_hist.json`.
 
 Whole domain:
 
-| Score | Climatology: mean map | Climatology: one draw per cell | DeepESD | U-Net | Bernoulli-gamma U-Net: mean of each distribution | Bernoulli-gamma U-Net: one draw per cell | SD over runs of the last column |
-|---|---|---|---|---|---|---|---|
-| MAE (mm/day) | 4.262 | 5.218 | 2.361 | 2.082 | 2.037 | 2.815 | 0.0720 |
-| RMSE (mm/day) | 7.917 | 11.094 | 5.238 | 5.057 | 5.183 | 7.071 | 0.1681 |
-| Bias of mean rainfall (mm/day) | 0.071 | 0.087 | 0.194 | −0.031 | −0.200 | −0.200 | 0.1534 |
-| Bias of SDII (mm/day) | −5.269 | −0.142 | −2.326 | −1.914 | −1.593 | −0.196 | 0.3817 |
-| Mean absolute bias of SDII (mm/day) | 5.269 | 0.328 | 2.326 | 1.916 | 1.599 | 0.520 | 0.1420 |
-| Bias of Rx1day (mm) | −66.80 | −2.01 | −26.12 | −20.47 | −24.12 | −2.61 | 3.532 |
-| Mean absolute bias of Rx1day (mm) | 66.80 | 7.68 | 26.12 | 20.57 | 24.13 | 7.86 | 0.835 |
-| Wasserstein distance (mm/day) | 3.389 | 0.118 | 0.916 | 0.662 | 0.615 | 0.293 | 0.0577 |
-| RALSD (dB²) | 189.0 | 472.0 | 18.5 | 73.4 | 94.1 | 332.4 | 11.36 |
+| Score | Climatology: mean map | Climatology: one draw per cell | DeepESD | U-Net | Bernoulli-gamma U-Net: mean of each distribution | Bernoulli-gamma U-Net: one draw per cell | SD over runs of the last column | Bernoulli-gamma DeepESD: mean of each distribution | Bernoulli-gamma DeepESD: one draw per cell | SD over runs of the last column |
+|---|---|---|---|---|---|---|---|---|---|---|
+| MAE (mm/day) | 4.262 | 5.218 | 2.361 | 2.082 | 2.037 | 2.815 | 0.0720 | 2.147 | 2.944 | 0.0267 |
+| RMSE (mm/day) | 7.917 | 11.094 | 5.238 | 5.057 | 5.183 | 7.071 | 0.1681 | 5.455 | 7.233 | 0.0519 |
+| Bias of mean rainfall (mm/day) | 0.071 | 0.087 | 0.194 | −0.031 | −0.200 | −0.200 | 0.1534 | −0.188 | −0.188 | 0.0657 |
+| Bias of SDII (mm/day) | −5.269 | −0.142 | −2.326 | −1.914 | −1.593 | −0.196 | 0.3817 | −1.762 | −0.197 | 0.1603 |
+| Mean absolute bias of SDII (mm/day) | 5.269 | 0.328 | 2.326 | 1.916 | 1.599 | 0.520 | 0.1420 | 1.762 | 0.509 | 0.0445 |
+| Bias of Rx1day (mm) | −66.80 | −2.01 | −26.12 | −20.47 | −24.12 | −2.61 | 3.532 | −30.89 | −8.83 | 1.357 |
+| Mean absolute bias of Rx1day (mm) | 66.80 | 7.68 | 26.12 | 20.57 | 24.13 | 7.86 | 0.835 | 30.89 | 10.28 | 0.852 |
+| Wasserstein distance (mm/day) | 3.389 | 0.118 | 0.916 | 0.662 | 0.615 | 0.293 | 0.0577 | 0.770 | 0.338 | 0.0199 |
+| RALSD (dB²) | 189.0 | 472.0 | 18.5 | 73.4 | 94.1 | 332.4 | 11.36 | 46.5 | 332.5 | 3.52 |
 
 Land only:
 
-| Score | Climatology: mean map | Climatology: one draw per cell | DeepESD | U-Net | Bernoulli-gamma U-Net: mean of each distribution | Bernoulli-gamma U-Net: one draw per cell | SD over runs of the last column |
-|---|---|---|---|---|---|---|---|
-| MAE (mm/day) | 6.435 | 7.987 | 3.263 | 2.906 | 2.906 | 4.007 | 0.1091 |
-| RMSE (mm/day) | 10.885 | 15.170 | 6.570 | 6.294 | 6.589 | 9.070 | 0.2181 |
-| Bias of mean rainfall (mm/day) | 0.116 | 0.138 | 0.252 | −0.034 | −0.273 | −0.273 | 0.3119 |
-| Bias of SDII (mm/day) | −5.712 | −0.162 | −2.643 | −2.198 | −2.204 | −0.412 | 0.5247 |
-| Mean absolute bias of SDII (mm/day) | 5.712 | 0.370 | 2.643 | 2.207 | 2.240 | 0.943 | 0.1777 |
-| Bias of Rx1day (mm) | −83.05 | −4.12 | −28.55 | −21.72 | −29.17 | −3.23 | 4.624 |
-| Mean absolute bias of Rx1day (mm) | 83.05 | 8.89 | 28.55 | 22.25 | 29.22 | 11.45 | 1.062 |
-| Wasserstein distance (mm/day) | 4.118 | 0.181 | 1.145 | 0.823 | 0.925 | 0.415 | 0.1761 |
+| Score | Climatology: mean map | Climatology: one draw per cell | DeepESD | U-Net | Bernoulli-gamma U-Net: mean of each distribution | Bernoulli-gamma U-Net: one draw per cell | SD over runs of the last column | Bernoulli-gamma DeepESD: mean of each distribution | Bernoulli-gamma DeepESD: one draw per cell | SD over runs of the last column |
+|---|---|---|---|---|---|---|---|---|---|---|
+| MAE (mm/day) | 6.435 | 7.987 | 3.263 | 2.906 | 2.906 | 4.007 | 0.1091 | 2.991 | 4.117 | 0.0408 |
+| RMSE (mm/day) | 10.885 | 15.170 | 6.570 | 6.294 | 6.589 | 9.070 | 0.2181 | 6.744 | 9.165 | 0.0746 |
+| Bias of mean rainfall (mm/day) | 0.116 | 0.138 | 0.252 | −0.034 | −0.273 | −0.273 | 0.3119 | −0.169 | −0.171 | 0.1149 |
+| Bias of SDII (mm/day) | −5.712 | −0.162 | −2.643 | −2.198 | −2.204 | −0.412 | 0.5247 | −2.109 | −0.245 | 0.2443 |
+| Mean absolute bias of SDII (mm/day) | 5.712 | 0.370 | 2.643 | 2.207 | 2.240 | 0.943 | 0.1777 | 2.109 | 0.592 | 0.0715 |
+| Bias of Rx1day (mm) | −83.05 | −4.12 | −28.55 | −21.72 | −29.17 | −3.23 | 4.624 | −32.43 | −6.61 | 1.848 |
+| Mean absolute bias of Rx1day (mm) | 83.05 | 8.89 | 28.55 | 22.25 | 29.22 | 11.45 | 1.062 | 32.43 | 10.92 | 0.652 |
+| Wasserstein distance (mm/day) | 4.118 | 0.181 | 1.145 | 0.823 | 0.925 | 0.415 | 0.1761 | 0.994 | 0.342 | 0.0406 |
 
 ### How these scores relate to the benchmark paper's
 
@@ -259,7 +279,7 @@ Over the whole domain the order is different: 0.12 for climatology, 0.18 for the
 
 ### Findings: the Bernoulli-gamma U-Net
 
-The squared-error U-Net is called "the U-Net" here. The rule for "does better" is the one given with the tables.
+The squared-error U-Net is called "the U-Net" here. The rule for "does better" is the one given with the tables. Findings 14 to 23 compare four models: climatology, DeepESD, the U-Net and the Bernoulli-gamma U-Net. They were written before DeepESD was trained with the Bernoulli-gamma output; findings 24 to 31 add that fifth model.
 
 **14. Scored as a distribution, the Bernoulli-gamma U-Net is well ahead of the other three models.** Its CRPS is 1.477 mm/day over the domain, against 2.082 for the U-Net, 2.361 for DeepESD and 2.600 for climatology's ensemble. Over land it is 2.073, against 2.906, 3.263 and 3.994. Its CRPS skill against climatology is 0.432 over the domain (interval 0.427 to 0.437) and 0.481 over land (0.477 to 0.485), where the U-Net has 0.199 and 0.273. The differences from the U-Net, −0.605 mm/day (−0.621 to −0.588) and −0.833 over land (−0.854 to −0.812), are 17 to 20 times the larger standard deviation over runs, and every one of its runs is below every U-Net run. Its ten runs lie between 0.425 and 0.437 in skill over the domain. Worked out from the two tables, its skill over the sea cells alone is about 0.41, where the U-Net's is about 0.17.
 
@@ -276,7 +296,7 @@ Over land the three steps are 0.000, −0.084 and −0.749 of a gain of 0.833, s
 
 **16. As a single value, the distribution's mean is about level with the U-Net on MAE and worse on RMSE.** Its MAE over the domain is 2.037 against 2.082, a difference of −0.045 (interval −0.048 to −0.042). That is 1.3 times the larger standard deviation over runs (0.034), so by the rule it does better, narrowly: the two sets of runs overlap (1.99 to 2.09 against 2.03 to 2.13). Over land there is no difference: 2.906 against 2.906 (interval −0.009 to +0.010). On RMSE the U-Net does better: 5.057 against 5.183 over the domain (a difference of 0.126, interval 0.114 to 0.136) and 6.294 against 6.589 over land (0.295, interval 0.266 to 0.324). These gaps are 4.2 and 2.9 times the larger standard deviation over runs, and every U-Net run is below every Bernoulli-gamma run. Over land the mean's RMSE is no different from DeepESD's (6.589 against 6.570; the interval for the difference contains zero). The U-Net is trained to make the squared error small, and the Bernoulli-gamma U-Net is not, so the direction is as expected; no other reason was tested.
 
-**17. The mean of the distribution is too dry. Part of that is built into the design, and the runs disagree widely.** The bias of mean rainfall is −0.200 mm/day over the domain (interval −0.227 to −0.177) and −0.273 over land, where the U-Net has −0.031 and −0.034 and DeepESD +0.194 and +0.252. Single runs range from −0.39 to −0.01 over the domain and from −0.81 to +0.10 over land, a standard deviation of 0.15 and 0.31: about twice the U-Net's.
+**17. The mean of the distribution is too dry. Part of that is built into the design, and the runs disagree widely.** The bias of mean rainfall is −0.200 mm/day over the domain (interval −0.227 to −0.177) and −0.273 over land, where the U-Net has −0.031 and −0.034 and DeepESD +0.194 and +0.252. Single runs range from −0.39 to −0.01 over the domain and from −0.81 to +0.10 over land, a standard deviation of 0.15 and 0.31: about twice the U-Net's. Over the domain the gap to the U-Net is 0.169 (interval 0.161 to 0.177), 1.103 times the larger standard deviation over runs (0.153). The rule's margin is 1.10, so by the rule the U-Net does better on the bias of mean rainfall over the domain, only just. Over land the gap (0.239) is smaller than the standard deviation over runs (0.312) and is not counted.
 
 - **The built-in part.** The distribution counts an amount of 1 mm or less as no rain, so its mean leaves that rain out. On the early-stopping years such amounts make up 0.143 mm/day of the true mean of 3.318, and the ten runs' bias there averages −0.222 (`docs/wet_bias_check.md`). So about two thirds of the average dry bias over the domain is the stated cost of the design. The rest, and the spread between runs, are not explained here.
 - **Cell by cell over land it is the furthest from the truth of the four models.** The mean absolute bias of mean rainfall over land is 0.563 mm/day, against 0.390 for the U-Net, 0.304 for DeepESD and 0.237 for climatology. The difference from the U-Net is 0.173 (interval 0.160 to 0.184), 1.4 times the larger standard deviation over runs (0.125).
@@ -285,13 +305,13 @@ Over land the three steps are 0.000, −0.084 and −0.749 of a gain of 0.833, s
 **18. Heavy rain from the mean is no better than from the U-Net's map. From draws, most of the shortfall is gone.**
 
 - **From the mean.** The wet-day intensity is too low by 1.59 mm/day over the domain, against 1.91 for the U-Net. The gap (0.32) is about equal to the larger standard deviation over runs (0.31), so it is not counted, and over land the two are the same (−2.20 and −2.20). The yearly maximum is further below the truth than the U-Net's: −24.1 mm against −20.5 over the domain (a difference of 3.6 mm, interval 3.1 to 4.2, 1.3 times the larger standard deviation over runs) and −29.2 against −21.7 over land (7.5 mm, interval 6.3 to 8.6, 1.9 times). The runs overlap (−36 to −23 against −26 to −15 over land). Over land it is level with DeepESD's (−28.5). A mean is an average over the amounts that could fall, whichever loss the network was trained with, so it falls short of the heaviest of them in the same way (finding 4).
-- **From one draw per cell.** The wet-day intensity is too low by 0.20 mm/day over the domain (single runs from −0.75 to +0.36) and by 0.41 over land. The yearly maximum is too low by 2.6 mm over the domain (single runs from −7.3 to +2.6) and by 3.2 mm over land (−10.2 to +4.2). Against the mean of the same distributions that is 21.5 mm closer over the domain (interval 20.8 to 22.3). Cell by cell without sign, the yearly maximum is off by 7.9 mm over the domain and 11.5 over land, against 24.1 and 29.2 for the mean. The Wasserstein distance is 0.29 mm/day over the domain, against 0.62 for the mean and 0.66 for the U-Net.
+- **From one draw per cell.** The wet-day intensity is too low by 0.20 mm/day over the domain (single runs from −0.74 to +0.36) and by 0.41 over land. The yearly maximum is too low by 2.6 mm over the domain (single runs from −7.3 to +2.6) and by 3.2 mm over land (−10.2 to +4.2). Against the mean of the same distributions that is 21.5 mm closer over the domain (interval 20.8 to 22.3). Cell by cell without sign, the yearly maximum is off by 7.9 mm over the domain and 11.5 over land, against 24.1 and 29.2 for the mean. The Wasserstein distance is 0.29 mm/day over the domain, against 0.62 for the mean and 0.66 for the U-Net.
 
 **19. What the scores of draws do and do not mean.**
 
 - **A map of draws is not a rain field.** Every cell is drawn without regard to its neighbours, so a drawn map has cell-to-cell noise where real rain has bands. Its RALSD is 332 dB², against 94 for the mean, 73 for the U-Net and 18.5 for DeepESD. On the early-stopping years the drawn maps have 12 dB and 31 dB too much variation in the two finest bands of scale, where the mean has too little (`docs/spectrum_check.md`). The total over a catchment, or any other number that depends on neighbouring cells being wet together, would not be right. Each day is also drawn without regard to the day before.
 - **These rows show the shape of the distribution, not forecasting skill.** Climatology's draws know nothing about the day, and their heavy rain is as close to the truth as the network's: a yearly maximum too low by 2.0 mm over the domain (interval −4.1 to +0.2) against 2.6 mm, and a wet-day intensity too low by 0.14 mm/day against 0.20. Over the domain the intervals for the differences between the two contain zero (−2.5 to +1.1 mm, and −0.21 to +0.10 mm/day). Over land climatology's draws are the closer of the two on wet-day intensity (−0.16 against −0.41 mm/day; the interval for the difference, −0.41 to −0.09, does not contain zero). Any set of draws from the right long-term distribution at each cell gets these scores about right.
-- **What separates the network from climatology is the day-to-day error.** A draw from the network has an MAE of 2.82 mm/day over the domain, and a draw from climatology 5.22. A draw is further from the day's truth than the mean is (2.04): it gives up accuracy on the day for the right amounts in the long run. The CRPS (finding 14) is the score that rewards both at once.
+- **What separates the network from climatology is the day-to-day error.** A draw from the network has an MAE of 2.81 mm/day over the domain, and a draw from climatology 5.22. A draw is further from the day's truth than the mean is (2.04): it gives up accuracy on the day for the right amounts in the long run. The CRPS (finding 14) is the score that rewards both at once.
 - **So the shortfall in heavy rain of findings 4 and 11 belongs to single-value predictions.** The distributions hold the heavy amounts, cell by cell. Nothing here turns them into maps that have both the right amounts and the structure of rain.
 
 **20. The predicted chance of a wet day is about right on average.** Averaged over all days and cells, the predicted chance of more than 1 mm is 0.355, and more than 1 mm fell on 0.353 of them (single runs from 0.345 to 0.364). Over land the two are 0.432 and 0.430 (single runs from 0.414 to 0.455). Cell by cell, the long-term mean of the predicted chance differs from the cell's wet-day frequency by 0.014 on average over the domain and 0.025 over land. Climatology's wet-day shares from the fitting years are 0.368 and 0.444, a little above what the test years had, and cell by cell they are off by 0.017 and 0.018: over land the fitting years' frequencies are closer than the network's. This is one check of one average. It does not show that the days given a chance of 0.8 were wet eight times in ten, and a full study of calibration is not part of this project.
@@ -302,7 +322,7 @@ Over land the three steps are 0.000, −0.084 and −0.749 of a gain of 0.833, s
 
 **23. What did not work, and what is not shown.**
 
-- **The setting chosen first failed in one run of ten.** At learning rate 3e-3 the run from seed 6 predicts the same distribution every day. On the early-stopping years its CRPS is 2.669 mm/day, worse than climatology's ensemble (2.585), a skill of −0.03. The setting was dropped for 3e-4 by the rule set beforehand; the next section gives the order of events.
+- **The setting chosen first failed in one run of ten.** At learning rate 3e-3 the run from seed 6 predicts the same distribution every day. On the early-stopping years its CRPS is 2.668 mm/day, worse than climatology's ensemble (2.585), a skill of −0.03. The setting was dropped for 3e-4 by the rule set beforehand; the next section gives the order of events.
 - **The cautious choice probably cost a little.** On the early-stopping years the nine working runs at 3e-3 have a CRPS of 1.454 mm/day (standard deviation 0.014) and the ten final runs at 3e-4 have 1.474 (0.009). The gap of 0.020 is 1.4 times the larger standard deviation. Two years are too few to resample, so it has no interval. No run at 3e-3 was scored on the test years, so what the gap would be there is not known.
 - **Learning rate 1e-3 was not trained as a final model.** It is the other reading of the rule (next section).
 - **No drawn map is a rain field**, and nothing here produces a map with both heavy rain and the structure of rain (finding 19). The 95th percentile in the figure below is taken cell by cell: the values of neighbouring cells would not occur together.
@@ -310,12 +330,82 @@ Over land the three steps are 0.000, −0.084 and −0.749 of a gain of 0.833, s
 - **Why the mean is drier than the built-in part explains, why the runs disagree about it, and why the run from seed 6 failed** were not looked into.
 - **Nothing has been scored on 2080 to 2099.**
 
+### Findings: the Bernoulli-gamma DeepESD, and the two networks under the two kinds of output
+
+The fifth model is DeepESD with the Bernoulli-gamma output. With it the four networks form a two-by-two, and the tables below give its four differences, each with an interval from the same resampled years (the Wasserstein distance and RALSD have none). The rule for "does better" is the one given with the tables. The two versions of a network differ in more than the loss: each has the learning rate and the patience that its own comparison of settings gave ("What the choice of settings can and cannot explain"). So a column headed "Bernoulli-gamma minus squared error" compares two models as chosen, and not the two losses alone.
+
+Whole domain:
+
+| Score | DeepESD: Bernoulli-gamma minus squared error | U-Net: Bernoulli-gamma minus squared error | Squared error: U-Net minus DeepESD | Bernoulli-gamma: U-Net minus DeepESD |
+|---|---|---|---|---|
+| CRPS (mm/day) | −0.804 [−0.823, −0.785] | −0.605 [−0.621, −0.588] | −0.279 [−0.288, −0.270] | −0.079 [−0.085, −0.074] |
+| MAE of the single value or of the mean (mm/day) | −0.214 [−0.220, −0.207] | −0.045 [−0.048, −0.042] | −0.279 [−0.288, −0.270] | −0.110 [−0.116, −0.104] |
+| RMSE (mm/day) | 0.217 [0.192, 0.236] | 0.126 [0.114, 0.136] | −0.182 [−0.195, −0.167] | −0.272 [−0.293, −0.247] |
+| Bias of mean rainfall (mm/day) | −0.382 [−0.403, −0.361] | −0.169 [−0.177, −0.161] | −0.225 [−0.235, −0.215] | −0.013 [−0.030, 0.004] |
+| Mean absolute bias of mean rainfall (mm/day) | 0.006 [−0.029, 0.045] | 0.108 [0.093, 0.117] | −0.062 [−0.076, −0.040] | 0.040 [0.025, 0.053] |
+| Mean absolute bias of SDII (mm/day) | −0.564 [−0.619, −0.509] | −0.316 [−0.338, −0.293] | −0.410 [−0.467, −0.354] | −0.163 [−0.205, −0.122] |
+| Mean absolute bias of Rx1day (mm) | 4.77 [3.89, 5.68] | 3.56 [2.96, 4.12] | −5.55 [−6.09, −4.94] | −6.76 [−7.66, −5.83] |
+| Wasserstein distance (mm/day) | −0.146 | −0.047 | −0.254 | −0.155 |
+| RALSD (dB²) | 28.0 | 20.7 | 54.9 | 47.6 |
+
+Land only:
+
+| Score | DeepESD: Bernoulli-gamma minus squared error | U-Net: Bernoulli-gamma minus squared error | Squared error: U-Net minus DeepESD | Bernoulli-gamma: U-Net minus DeepESD |
+|---|---|---|---|---|
+| CRPS (mm/day) | −1.135 [−1.157, −1.112] | −0.833 [−0.854, −0.812] | −0.358 [−0.370, −0.344] | −0.056 [−0.064, −0.047] |
+| MAE of the single value or of the mean (mm/day) | −0.272 [−0.282, −0.262] | 0.001 [−0.009, 0.010] | −0.358 [−0.370, −0.344] | −0.085 [−0.096, −0.073] |
+| RMSE (mm/day) | 0.174 [0.148, 0.198] | 0.295 [0.266, 0.324] | −0.276 [−0.300, −0.251] | −0.155 [−0.189, −0.118] |
+| Bias of mean rainfall (mm/day) | −0.421 [−0.449, −0.394] | −0.239 [−0.254, −0.224] | −0.285 [−0.304, −0.263] | −0.104 [−0.128, −0.078] |
+| Mean absolute bias of mean rainfall (mm/day) | 0.004 [−0.040, 0.051] | 0.173 [0.160, 0.184] | 0.086 [0.055, 0.111] | 0.255 [0.221, 0.281] |
+| Mean absolute bias of SDII (mm/day) | −0.534 [−0.595, −0.469] | 0.033 [−0.007, 0.078] | −0.436 [−0.495, −0.375] | 0.131 [0.081, 0.185] |
+| Mean absolute bias of Rx1day (mm) | 3.88 [2.43, 5.40] | 6.97 [5.78, 7.97] | −6.30 [−7.24, −5.09] | −3.21 [−4.49, −1.99] |
+| Wasserstein distance (mm/day) | −0.151 | 0.101 | −0.322 | −0.069 |
+
+**24. The Bernoulli-gamma output lowers the CRPS of both networks, by 29% to 35%.** DeepESD's CRPS over the domain goes from 2.361 to 1.556 mm/day, lower by 0.804 (interval 0.785 to 0.823), which is 34%. The U-Net's goes from 2.082 to 1.477, lower by 0.605 (29%). Over land the falls are 1.135 (35%) and 0.833 (29%). Every Bernoulli-gamma run of either network has a lower CRPS than every squared-error run of either, and the falls are 41 and 20 times the larger standard deviation over runs. By the rule both networks do better with the distribution. The CRPS skill against climatology rises from 0.092 to 0.401 for DeepESD and from 0.199 to 0.432 for the U-Net (over land from 0.183 to 0.467 and from 0.273 to 0.481). As finding 15 says for the U-Net, a single value is scored on CRPS by its absolute error, so most of this is the gain from predicting a spread at all. DeepESD's three steps are: its map has an MAE of 2.361, the mean of each distribution 2.147, the median 2.073, and the whole distribution scores 1.556.
+
+**25. With the distribution the two networks are much closer on CRPS than with squared error, and the U-Net still does better.** The Bernoulli-gamma U-Net's CRPS is 1.477 over the domain and the Bernoulli-gamma DeepESD's 1.556: a difference of 0.079 (interval 0.074 to 0.085), 8.8 times the larger standard deviation over runs, and every run of the first is below every run of the second. Over land it is 2.073 against 2.128: a difference of 0.056 (interval 0.047 to 0.064), 1.5 times the larger standard deviation over runs (0.037), and the two sets of runs overlap there (2.03 to 2.16 against 2.11 to 2.15). By the rule the Bernoulli-gamma U-Net does better in both areas, over land narrowly. With squared error the U-Net's MAE, which is its CRPS, was lower than DeepESD's by 0.279 over the domain and 0.358 over land. So the kind of output moves the CRPS far more than the network does: over the domain by 0.605 and 0.804, against 0.079 and 0.279.
+
+**26. As a single value, the mean of DeepESD's distributions has a lower MAE than DeepESD's map and a higher RMSE.**
+
+- **MAE.** 2.147 against 2.361 over the domain, lower by 0.214 (interval 0.207 to 0.220), and 2.991 against 3.263 over land, lower by 0.272 (interval 0.262 to 0.282). These are 11 and 9 times the larger standard deviation over runs, so by the rule the Bernoulli-gamma version does better. For the U-Net the same step gave 0.045 over the domain and nothing over land (finding 16).
+- **RMSE.** 5.455 against 5.238 over the domain, higher by 0.217 (interval 0.192 to 0.236), and 6.744 against 6.570 over land, higher by 0.174 (interval 0.148 to 0.198): 7.9 and 4.3 times the larger standard deviation over runs. By the rule squared-error DeepESD does better, as the squared-error U-Net does against its Bernoulli-gamma version (finding 16). Each squared-error network is trained to make this error small.
+- **Among the four networks.** The Bernoulli-gamma DeepESD has the highest RMSE in both areas, and over the domain every one of its runs is above every run of the other three. Its MAE lies between DeepESD's and the two U-Nets'. Against the Bernoulli-gamma U-Net its MAE is higher by 0.110 over the domain (interval 0.104 to 0.116) and 0.085 over land (interval 0.073 to 0.096), and its RMSE by 0.272 and 0.155. These are 3.2, 1.5, 9.0 and 1.5 times the larger standard deviation over runs, so by the rule the Bernoulli-gamma U-Net does better on all four.
+
+**27. DeepESD's wet bias is gone. In its place is a dry bias of the same size as the Bernoulli-gamma U-Net's.** Squared-error DeepESD is too wet by 0.194 mm/day over the domain and 0.252 over land. On the early-stopping years 22% of its raw outputs are negative, and setting them to 0 adds 0.186 mm/day to its mean (`docs/wet_bias_check.md`). The Bernoulli-gamma version cannot give a negative amount: the same check finds no negative output and adds nothing. Its mean is too dry instead, by 0.188 over the domain (interval 0.151 to 0.227) and 0.169 over land.
+
+- **The two Bernoulli-gamma networks have the same bias over the domain.** −0.188 and −0.200: the difference is 0.013 (interval −0.004 to +0.030). On the early-stopping years the two are −0.193 and −0.222, and the amounts of 1 mm or less, which the distribution leaves out of its mean, are 0.143 mm/day there (finding 17). So in both networks about 0.14 of a dry bias of about 0.2 is the stated cost of the design, and the rest is not explained here. Over land the Bernoulli-gamma DeepESD is less dry (−0.169 against −0.273), but the gap of 0.104 is smaller than the larger standard deviation over runs (0.312), so it is not counted.
+- **Its runs agree more closely.** Single runs range from −0.31 to −0.11 over the domain, a standard deviation of 0.066, against 0.153 for the Bernoulli-gamma U-Net.
+- **Cell by cell it is as far from the truth as squared-error DeepESD.** The mean absolute bias of mean rainfall is 0.245 over the domain and 0.308 over land, against 0.239 and 0.304 for squared-error DeepESD: differences of 0.006 and 0.004, with intervals that contain zero. A wet bias has been exchanged for a dry one of the same size.
+- **Over land it is closer cell by cell than the Bernoulli-gamma U-Net.** 0.308 against 0.563, lower by 0.255 (interval 0.221 to 0.281), 2.0 times the larger standard deviation over runs (0.125). By the rule the Bernoulli-gamma DeepESD does better on this score over land. Over the domain the gap (0.040) is smaller than the standard deviation over runs (0.086) and is not counted.
+- **The map averaged over its ten runs has no large errors over land.** That map scores 0.225 over land (`docs/bias_map_check.md`), against 0.470 for the Bernoulli-gamma U-Net's, 0.284 for the U-Net's and 0.254 for DeepESD's. No land cell in it is more than 1 mm/day too wet or too dry, where the Bernoulli-gamma U-Net's has 250 too dry and 49 too wet, and its mean over the land cells above 1,000 m is −0.09 mm/day (single runs −0.43 to +0.22), against −0.29.
+
+**28. Heavy rain from the mean: the wet-day intensity is closer than squared-error DeepESD's, and the yearly maximum is further off.**
+
+- **Wet-day intensity.** Too low by 1.76 mm/day over the domain, against 2.33 for DeepESD: closer by 0.564 (interval 0.509 to 0.619), 4.0 times the larger standard deviation over runs. Over land 2.11 against 2.64: closer by 0.534 (interval 0.469 to 0.595), 2.7 times. By the rule the Bernoulli-gamma version does better. For the U-Net the same step was within the spread of its runs (finding 18).
+- **Yearly maximum.** Too low by 30.9 mm over the domain, against 26.1: further off by 4.77 (interval 3.89 to 5.68), 3.7 times the larger standard deviation over runs. Over land 32.4 against 28.5: further off by 3.88 (interval 2.43 to 5.40), 2.2 times. By the rule squared-error DeepESD does better. Of the four networks the Bernoulli-gamma DeepESD's mean has the yearly maxima furthest below the truth. Against the Bernoulli-gamma U-Net it is 6.76 mm further off over the domain (interval 5.83 to 7.66), 2.5 times the larger standard deviation over runs, so by the rule the Bernoulli-gamma U-Net does better there. Over land the gap of 3.21 is smaller than the standard deviation over runs (3.86) and is not counted.
+- **From one draw per cell.** The wet-day intensity is too low by 0.20 mm/day over the domain and 0.24 over land. The yearly maximum is too low by 8.8 mm over the domain (single runs from −10.8 to −6.7) and 6.6 over land. So DeepESD's distributions hold most of the heavy rain that their means lack (8.8 mm short against 30.9). They hold less of it than the U-Net's: the Bernoulli-gamma U-Net's draws are 2.6 mm short over the domain, a difference of 6.2 mm (interval 5.1 to 7.3), 1.8 times the larger standard deviation over runs.
+- **All amounts together.** The Wasserstein distance of the mean is 0.770 over the domain, between DeepESD's 0.916 and the two U-Nets' (0.662 and 0.615). This score has no interval.
+
+**29. The spectrum of the mean is further from the truth's than that of DeepESD's map, and the error is at the finest scales.** RALSD is 46.5 dB² (standard deviation over runs 0.57), against 18.5 for DeepESD, 73.4 for the U-Net and 94.1 for the Bernoulli-gamma U-Net. In both networks the mean of the distributions scores higher than the squared-error map: by 28.0 for DeepESD, which is many times the standard deviation over runs (1.49 and 0.57), and by 20.7 for the U-Net, which is within it (25.7). RALSD has no interval, so the rule makes no call. On the early-stopping years (`docs/spectrum_check.md`) the mean of DeepESD's distributions varies too much at wavelengths under 2 cells, by 10.3 dB, and that band makes 77% of its score. DeepESD's map is 0.5 dB over in that band, and the two U-Nets are 13.0 and 14.1 dB under. The figure of one day below shows it as speckle. DeepESD's first runs with squared error, which stopped early, were 6.5 dB over in the same band. DeepESD's dense layer gives every cell its own weights, so nothing in the network ties a cell's values to its neighbours'; whether that is the cause was not tested. A map of draws from either Bernoulli-gamma network scores about 332 dB² (finding 19): cells drawn independently give the same noise whichever network the distributions come from.
+
+**30. The chance of a wet day is about right on average, and the runs agree closely on every score.** Averaged over all days and cells the predicted chance of more than 1 mm is 0.355 (single runs from 0.353 to 0.358), and more than 1 mm fell on 0.353 of them. Over land it is 0.431 against 0.430. Cell by cell the mean absolute difference between the two is 0.011 over the domain and 0.013 over land, against 0.014 and 0.025 for the Bernoulli-gamma U-Net and 0.017 and 0.018 for climatology. As in finding 20, this is one average, and not a check at each level of chance. The standard deviation over runs is 0.008 for the CRPS, 0.066 for the bias of mean rainfall, 0.14 for the wet-day intensity and 1.3 mm for the yearly maximum over the domain. The Bernoulli-gamma U-Net's are 0.009, 0.153, 0.31 and 2.7. So the wide disagreement between runs in finding 22 is the U-Net's and does not come with the output: squared-error DeepESD's runs agree closely as well.
+
+**31. Where the fifth model is no better, or worse, and what is not shown.**
+
+- **Against the Bernoulli-gamma U-Net it is worse on the CRPS, on the MAE and RMSE of the mean, and on the yearly maximum over the domain** (findings 25, 26 and 28). It is better on one score, the mean absolute bias of mean rainfall over land (finding 27).
+- **Against squared-error DeepESD it is worse on RMSE and on the yearly maximum, and no different on the mean absolute bias of mean rainfall** (findings 26 to 28). Its RALSD is higher (finding 29).
+- **It has 12,650,365 weights**, three times DeepESD's and 22 times the U-Net's, nearly all in the dense layer, and a run takes about three minutes where the other networks take one to two ("Cost").
+- **The two-by-two compares models as chosen, and not the losses alone.** DeepESD's two versions differ in learning rate (3e-4 and 1e-4) and in patience (15 and 30) as well as in the loss, and the U-Net's two in learning rate (1e-3 and 3e-4). Each has the settings that its own comparison and the rule gave.
+- **At learning rates of 1e-3 and above, 10 of the 15 runs in its comparison of settings gave the same output every day** (`docs/deepesd_bg_sweep.md`). None of the 20 runs at 1e-4 and 3e-4 did, the ten final runs among them. Why was not looked into.
+- **The design is not new.** The benchmark paper's DeepESD-IDL entry is DeepESD trained with a Bernoulli-gamma loss (its sect. 2.3.1). The runs here are this project's own, with settings chosen here.
+- **Calibration is checked by one average only** (finding 30), **no drawn map is a rain field** (finding 19), and **nothing has been scored on 2080 to 2099.**
+
 ### What the choice of settings can and cannot explain
 
-- **The two networks stop by the same rule.** Both use a patience of 15. On the early-stopping years the U-Net's lowest loss averages 25.08 mm² over its 10 runs and DeepESD's 27.41; in the comparison of settings made beforehand the same settings gave 25.05 and 27.46 (`docs/unet_sweep.md`).
+- **The two squared-error networks stop by the same rule.** Both use a patience of 15. On the early-stopping years the U-Net's lowest loss averages 25.08 mm² over its 10 runs and DeepESD's 27.41; in the comparison of settings made beforehand the same settings gave 25.05 and 27.46 (`docs/unet_sweep.md`).
 - **DeepESD still gains a little from a longer patience, and the U-Net does not.** In that comparison DeepESD reached 27.17 with a patience of 30, which is about 0.3 lower than with 15 (27.166 against 27.464), more than its spread between seeds (0.20 to 0.22), and lower in 8 of the 10 seeds. The U-Net reached 25.05 with either. So about 0.3 of the 2.3 mm² between the networks on those years could still be the stopping rule. A patience of 15 was kept for both so that one rule applies to both. With a patience of 30, DeepESD's runs in that comparison took 259 to 412 epochs, more than the limit of 300 epochs that the runs scored here were given.
 - **The settings were chosen by the loss they are judged on.** Each network's learning rate and patience were chosen for giving a low loss on 1979 to 1980, so its loss on those two years flatters it a little. The test years played no part in any choice, so the scores in the tables above do not have this problem.
-- **The networks were not tuned with equal effort.** The U-Net was compared at three learning rates and three values of patience, from five seeds each. DeepESD was compared at five learning rates with a patience of 5, from three seeds each, and later at one learning rate with a patience of 15 and 30, from ten seeds. The Bernoulli-gamma U-Net was compared at three learning rates from five seeds each, with patience 30 and with 5 and 15 read from the same runs, and ten more runs at 3e-3 came before its final ten.
+- **The networks were not tuned with equal effort.** The U-Net was compared at three learning rates and three values of patience, from five seeds each. DeepESD was compared at five learning rates with a patience of 5, from three seeds each, and later at one learning rate with a patience of 15 and 30, from ten seeds. The Bernoulli-gamma U-Net was compared at three learning rates from five seeds each, with patience 30 and with 5 and 15 read from the same runs, and ten more runs at 3e-3 came before its final ten. The Bernoulli-gamma DeepESD was compared at five learning rates from five seeds each, with patience 30 and with 5 and 15 read from the same runs.
 - **The Bernoulli-gamma U-Net's learning rate was chosen for caution, and not for the lowest loss.** In order (`docs/unet_bg_sweep.md`):
   1. The rule was set beforehand: the lowest mean loss over the seeds; between settings that are within the spread between seeds, the one further from any setting at which a run failed; among patience values that tie, the shortest.
   2. In the comparison no run failed, and the lowest mean was at 3e-3 with patience 30: 1.2452, against 1.2463 at 1e-3 and 1.2488 at 3e-4. The three are within the spread between seeds (0.0044 to 0.0084). So 3e-3 with patience 30 was chosen first.
@@ -323,25 +413,26 @@ Over land the three steps are 0.000, −0.084 and −0.749 of a gain of 0.833, s
   4. With a failed run at 3e-3, the second part of the rule applies. 1e-3 and 3e-4 are within the spread between seeds, and 3e-4 is the further from 3e-3, so the learning rate was set to 3e-4, with patience 15 (at 3e-4, patience 15 and 30 gave the same runs). DeepESD's learning rate had been chosen in the same way for the same reason.
   5. Ten new runs at 3e-4 are the final model, and the only runs of this network scored on 1981 to 2000. Their lowest loss on the early-stopping years averages 1.2492, and none failed.
 - **What that choice leaves open.** 3e-4 had the highest mean loss of the three learning rates in the comparison, by less than the spread between seeds, and the nine working runs at 3e-3 are a little better on the early-stopping years than the final runs (finding 23). There is another reading of the rule: stop at the lowest mean among the settings with no failed run, which is 1e-3 with patience 15, the U-Net's own setting. That reading was not taken, and 1e-3 was not trained as a final model. Five runs without a failure, which is what 1e-3 has, did not show the failure at 3e-3 either.
+- **The Bernoulli-gamma DeepESD's settings were chosen for caution too, and they differ from DeepESD's.** In its comparison the lowest mean loss was at learning rate 3e-4 (1.2994), and runs gave the same output every day at 1e-3, 3e-3 and 1e-2. 1e-4 (1.3005) is within the spread between seeds of 3e-4 and further from the failed runs, so the rule took it. At 1e-4 a patience of 15 would have ended two runs in five before their lowest loss, so the patience is 30 (`docs/deepesd_bg_sweep.md`). The ten final runs reached 1.2994 on the early-stopping years and none failed. So DeepESD's two versions differ in the loss, the learning rate and the patience, and the Bernoulli-gamma DeepESD is the one network here that does not stop with a patience of 15. With 15 its loss on the early-stopping years would have been about 0.0015 higher in the comparison; what that would do to its scores was not tested.
 
 ### Cost
 
-| | DeepESD | U-Net | Bernoulli-gamma U-Net |
-|---|---|---|---|
-| Weights | 4,228,989 | 565,505 | 565,539 |
-| One epoch on the graphics card (s) | 0.45 | 2.23 | 2.28 |
-| One epoch on the processor (s) | 2.39 | 62.40 | not measured |
-| Epochs in a run | 176 to 275 | 38 to 60 | 36 to 44 |
-| One run on the graphics card (s) | 72 to 120 | 83 to 132 | 82 to 99 |
-| Peak card memory while training (GB) | 0.73 | 3.06 | 3.07 |
-| Scoring one run on the 20 test years (s) | about 30 | about 30 | about 125 |
-| Peak card memory while scoring (GB) | 6.9 | 6.9 | 8.3 |
+| | DeepESD | U-Net | Bernoulli-gamma U-Net | Bernoulli-gamma DeepESD |
+|---|---|---|---|---|
+| Weights | 4,228,989 | 565,505 | 565,539 | 12,650,365 |
+| One epoch on the graphics card (s) | 0.45 | 2.23 | 2.28 | 0.80 |
+| One epoch on the processor (s) | 2.39 | 62.40 | not measured | not measured |
+| Epochs in a run | 176 to 275 | 38 to 60 | 36 to 44 | 203 to 260 |
+| One run on the graphics card (s) | 72 to 120 | 83 to 132 | 82 to 99 | 160 to 211 |
+| Peak card memory while training (GB) | 0.73 | 3.06 | 3.07 | 0.93 |
+| Scoring one run on the 20 test years (s) | about 30 | about 30 | about 125 | about 125 |
+| Peak card memory while scoring (GB) | 6.9 | 6.9 | 8.3 | not measured |
 
-The first two networks' epoch times and peak memory are from `docs/timing.md` (batches of 32 days, on an RTX 5080), and the epochs and seconds of a run from the run records. The Bernoulli-gamma U-Net's epoch time is its ten runs' seconds divided by their epochs. The U-Net has fewer weights than DeepESD but does more arithmetic for each day, so one of its epochs takes about five times as long on the card; it needs about a fifth as many epochs, so a run of any of the three networks takes one to two minutes. On the processor a U-Net run would take roughly 50 minutes and a DeepESD run roughly 9: these two figures are worked out from the epoch times and the mean number of epochs, and were not measured.
+The first two networks' epoch times and peak memory are from `docs/timing.md` (batches of 32 days, on an RTX 5080), and the epochs and seconds of a run from the run records. The Bernoulli-gamma U-Net's epoch time is its ten runs' seconds divided by their epochs. The U-Net has fewer weights than DeepESD but does more arithmetic for each day, so one of its epochs takes about five times as long on the card; it needs about a fifth as many epochs, so a run of any of the first three networks takes one to two minutes. The Bernoulli-gamma DeepESD's epoch time is likewise its ten runs' seconds divided by their epochs, and its peak memory is from its comparison of settings; at a learning rate of 1e-4 its runs need more than 200 epochs and take about three minutes. On the processor a U-Net run would take roughly 50 minutes and a DeepESD run roughly 9: these two figures are worked out from the epoch times and the mean number of epochs, and were not measured.
 
-Scoring a Bernoulli-gamma run takes about two minutes, of which 62 seconds are the CRPS from 1,000 draws and 45 seconds the five sets of maps of draws. The bootstrap of all the scores (30 runs and climatology, and 55 sets of maps of draws) takes about 7 minutes.
+Scoring a Bernoulli-gamma run takes about two minutes, of which 62 seconds are the CRPS from 1,000 draws and 45 seconds the five sets of maps of draws. The bootstrap of all the scores (40 runs and climatology, and 105 sets of maps of draws) takes about 12 minutes.
 
-Choosing the Bernoulli-gamma U-Net's settings took longer than training it: 39 minutes for the 15 runs of the comparison and 48 minutes for the ten runs at 3e-3, 15 of them for the run that failed, against 16 minutes for the ten final runs.
+Choosing the Bernoulli-gamma U-Net's settings took longer than training it: 38 minutes for the 15 runs of the comparison and 48 minutes for the ten runs at 3e-3, 15 of them for the run that failed, against 15 minutes for the ten final runs. These are sums of the runs' training times. For the Bernoulli-gamma DeepESD the 25 runs of the comparison took 46 minutes and the ten final runs 32.
 
 ### Reading the intervals with care
 
@@ -363,6 +454,14 @@ Bias of mean rainfall (top) and RMSE (bottom) at each land cell, for climatology
 
 The same day, from the distributions predicted by the Bernoulli-gamma U-Net run from seed 0. From left: the predicted chance of more than 1 mm; the rain that fell; the mean of each cell's distribution; the 95th percentile of each cell's distribution; and one random draw from each cell's distribution. The 95th percentile is the amount each cell has a 5% chance of exceeding, taken cell by cell: its values at neighbouring cells would not occur together on one day. **The last panel is not a rain field.** Every cell is drawn independently of its neighbours, so the panel has the right mix of amounts and none of the bands of the true field.
 
+![The same day with the fifth model added: the inputs, the rain that fell, and the five predictions](figures/example_day_1981_2000_1983-01-23_five.png)
+
+The same day with the fifth model added at the right: the mean of the Bernoulli-gamma DeepESD run from seed 0. It puts the rain band in the right place, as the other networks do, and it is speckled from cell to cell where the two U-Nets are smooth (finding 29).
+
+![The same day as one Bernoulli-gamma DeepESD run predicts it: the chance of a wet day, the rain that fell, the mean, the 95th percentile and one random draw per cell](figures/distribution_day_1981_2000_1983-01-23_five.png)
+
+The same day, from the distributions predicted by the Bernoulli-gamma DeepESD run from seed 0, laid out as in the figure for the Bernoulli-gamma U-Net above. The draw is again made cell by cell and is not a rain field. The maps of bias and RMSE for the five models are in `figures/score_maps_1981_2000_five.png`.
+
 ### How to reproduce
 
 ```bash
@@ -378,6 +477,10 @@ uv run python scripts/settings_sweep.py run --model unet --kind bg \
     --lrs 3e-4 1e-3 3e-3 --patience 30 --seeds 0 1 2 3 4 --save runs/sweeps/unet_bg.json
 uv run python scripts/settings_sweep.py report \
     --results runs/sweeps/unet_bg.json --out docs/unet_bg_sweep.md
+uv run python scripts/settings_sweep.py run --model deepesd --kind bg \
+    --lrs 1e-4 3e-4 1e-3 3e-3 1e-2 --patience 30 --seeds 0 1 2 3 4 --save runs/sweeps/deepesd_bg.json
+uv run python scripts/settings_sweep.py report \
+    --results runs/sweeps/deepesd_bg.json --out docs/deepesd_bg_sweep.md
 
 # Train the 10 runs of each network. A tag puts runs in folders of their own,
 # beside the first runs of the same network.
@@ -385,6 +488,7 @@ for seed in 0 1 2 3 4 5 6 7 8 9; do
     uv run python -m nzrain.train --model deepesd --seed $seed --patience 15 --tag p15
     uv run python -m nzrain.train --model unet --seed $seed
     uv run python -m nzrain.train --model unet --kind bg --seed $seed --tag lr3e4
+    uv run python -m nzrain.train --model deepesd --kind bg --seed $seed
 done
 
 # The Bernoulli-gamma U-Net's first 10 runs, at the setting chosen first. They
@@ -399,6 +503,7 @@ done
 # choose the number of draws for its CRPS on those years (docs/crps_draws.md).
 for seed in 0 1 2 3 4 5 6 7 8 9; do
     uv run python scripts/evaluate.py --run runs/unet-bg-lr3e4-seed$seed
+    uv run python scripts/evaluate.py --run runs/deepesd-bg-seed$seed
 done
 uv run python scripts/draws_study.py --runs runs/unet-bg-lr3e4-seed? \
     --compare runs/unet-mse-seed? --draws-all-runs 50 100 200 500 1000
@@ -409,36 +514,42 @@ for seed in 0 1 2 3 4 5 6 7 8 9; do
     uv run python scripts/evaluate.py --run runs/deepesd-mse-p15-seed$seed --period test_hist --final
     uv run python scripts/evaluate.py --run runs/unet-mse-seed$seed --period test_hist --final
     uv run python scripts/evaluate.py --run runs/unet-bg-lr3e4-seed$seed --period test_hist --final
+    uv run python scripts/evaluate.py --run runs/deepesd-bg-seed$seed --period test_hist --final
 done
 
 # The tables, with the bootstrap by year. Writes runs/summary_test_hist.json.
 # --draws adds the maps of single random draws as models of their own.
 uv run python scripts/summarise.py --period test_hist --draws \
-    --runs runs/deepesd-mse-p15-seed? runs/unet-mse-seed? runs/unet-bg-lr3e4-seed?
+    --runs runs/deepesd-mse-p15-seed? runs/unet-mse-seed? runs/unet-bg-lr3e4-seed? \
+    runs/deepesd-bg-seed?
 
 # The two checks on the early-stopping years. Each run must first have been
 # scored on those years: uv run python scripts/evaluate.py --run <run folder>
 uv run python scripts/wet_bias_check.py \
     --runs runs/deepesd-mse-seed? runs/deepesd-mse-p15-seed? runs/unet-mse-seed? \
-    runs/unet-bg-lr3e4-seed?
+    runs/unet-bg-lr3e4-seed? runs/deepesd-bg-seed?
 uv run python scripts/spectrum_check.py --draws \
     --runs runs/deepesd-mse-seed? runs/deepesd-mse-p15-seed? runs/unet-mse-seed? \
-    runs/unet-bg-lr3e4-seed?
+    runs/unet-bg-lr3e4-seed? runs/deepesd-bg-seed?
 
 # What each network's runs share in their bias of mean rainfall. It reads the
 # sums saved when the runs were scored, and scores nothing.
 uv run python scripts/bias_map_check.py --period test_hist \
-    --runs runs/deepesd-mse-p15-seed? runs/unet-mse-seed? runs/unet-bg-lr3e4-seed?
+    --runs runs/deepesd-mse-p15-seed? runs/unet-mse-seed? runs/unet-bg-lr3e4-seed? \
+    runs/deepesd-bg-seed?
 
 # The figures.
 uv run python scripts/figures.py --period test_hist --suffix rung3 \
     --runs runs/deepesd-mse-p15-seed0 runs/unet-mse-seed0 runs/unet-bg-lr3e4-seed0 \
     --distribution-run runs/unet-bg-lr3e4-seed0
+uv run python scripts/figures.py --period test_hist --suffix five \
+    --runs runs/deepesd-mse-p15-seed0 runs/unet-mse-seed0 runs/unet-bg-lr3e4-seed0 \
+    runs/deepesd-bg-seed0 --distribution-run runs/deepesd-bg-seed0
 ```
 
 Training on the graphics card is not exactly repeatable, so a new set of runs will give slightly different numbers. Each run's settings, training curve and scores are in `runs/<name>/`, and `runs/summary_test_hist.json` holds every number in the tables together with each run's own score.
 
-Each set of scores records the Git commit of the code that made it. For the Bernoulli-gamma U-Net's runs, and for climatology's scores on the test years, that record ends in `-dirty`, which means that some tracked file differed from the commit. The files that differed were other runs' score files, written minutes earlier in the same loop; no code differed. The commits that added those scores show it: each holds score files only.
+Each set of scores records the Git commit of the code that made it. For the Bernoulli-gamma U-Net's runs, and for climatology's scores on the test years, that record ends in `-dirty`, which means that some tracked file differed from the commit. The files that differed were other runs' score files, written minutes earlier in the same loop; no code differed. The commits that added those scores show it: each holds score files only. The function that makes this record was changed on 5 December 2026 so that files under `runs/` no longer count, and later records are not affected.
 
 ## The first DeepESD runs, with patience 5
 

@@ -16,6 +16,17 @@ minus sign.
 
 | Run | Raw mean | Raw bias | Share negative | Mean after setting to 0 | Bias after | Added by setting to 0 |
 |---|---|---|---|---|---|---|
+| deepesd-bg-seed0 | 3.104 | -0.214 | 0.0% | 3.104 | -0.214 | +0.000 |
+| deepesd-bg-seed1 | 2.994 | -0.324 | 0.0% | 2.994 | -0.324 | +0.000 |
+| deepesd-bg-seed2 | 3.092 | -0.226 | 0.0% | 3.092 | -0.226 | +0.000 |
+| deepesd-bg-seed3 | 3.195 | -0.123 | 0.0% | 3.195 | -0.123 | +0.000 |
+| deepesd-bg-seed4 | 3.177 | -0.141 | 0.0% | 3.177 | -0.141 | +0.000 |
+| deepesd-bg-seed5 | 3.055 | -0.263 | 0.0% | 3.055 | -0.263 | +0.000 |
+| deepesd-bg-seed6 | 3.195 | -0.123 | 0.0% | 3.195 | -0.123 | +0.000 |
+| deepesd-bg-seed7 | 3.199 | -0.119 | 0.0% | 3.199 | -0.119 | +0.000 |
+| deepesd-bg-seed8 | 3.136 | -0.182 | 0.0% | 3.136 | -0.182 | +0.000 |
+| deepesd-bg-seed9 | 3.100 | -0.218 | 0.0% | 3.100 | -0.218 | +0.000 |
+| **deepesd-bg: mean of 10 runs** | 3.125 | -0.193 | 0.0% | 3.125 | -0.193 | +0.000 |
 | deepesd-mse-p15-seed0 | 3.238 | -0.080 | 22.1% | 3.421 | +0.103 | +0.183 |
 | deepesd-mse-p15-seed1 | 3.227 | -0.091 | 22.8% | 3.417 | +0.099 | +0.190 |
 | deepesd-mse-p15-seed2 | 3.266 | -0.052 | 23.3% | 3.461 | +0.143 | +0.195 |
@@ -64,4 +75,4 @@ minus sign.
 Means and biases are in mm/day, over all days and all cells of the domain. A bias
 is the mean minus the true mean.
 
-Code at commit `e5b082fe99e44a89c7695ae13c8e70d024de4775`.
+Code at commit `963b3add8e8a34eba5962214c14bd3853a0ba49c`.
