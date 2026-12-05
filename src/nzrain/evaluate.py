@@ -12,10 +12,16 @@ Two groups of scores are computed:
 - The CRPS compares a predicted distribution with the rainfall that fell, and
   the CRPS skill score compares a model's CRPS with climatology's.
 
+A third group is for models that predict a distribution (the network with the
+Bernoulli-gamma output, and climatology's ensemble): their CRPS from random
+draws, scores of maps made of one random draw per cell, and a comparison of the
+predicted chance of a wet day with how often wet days occurred.
+
 Days on which an input value is missing are left out of every score, as the
 benchmark does.
 """
 
+import statistics
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -29,12 +35,31 @@ from torch import nn
 from nzrain.benchmark import diagnostics, indices
 from nzrain.climatology import Climatology, fit_climatology
 from nzrain.data import Period, load_period, load_training_split
+from nzrain.losses import WET_THRESHOLD, bg_quantile, bg_sample
 from nzrain.models import predict_rain
-from nzrain.scores import area_mean, crps_ensemble_chunked, year_picks
+from nzrain.scores import area_mean, crps_ensemble_chunked, ensemble_spread, year_picks
 
 # The periods that can be scored. "val" is the early-stopping years, 1979 to
 # 1980. The other two are the test periods, with the names used in `data.FILES`.
 PERIODS = ("val", "test_hist", "test_future")
+
+# How many random draws per day and cell a distribution network's CRPS is
+# estimated from, and the seed of those draws.
+CRPS_DRAWS = 100
+CRPS_DRAWS_SEED = 0
+
+# How many maps of single random draws ("realisations") are scored for a model
+# that predicts a distribution, and the seed of the first. Realisation k is
+# drawn with the seed `DRAW_REALISATIONS_SEED + k`.
+DRAW_REALISATIONS = 5
+DRAW_REALISATIONS_SEED = 1000
+
+# When a distribution network's CRPS is estimated from random draws, the draws
+# of a block of days are made, scored and thrown away together. A block holds
+# about this many maps (draws times days), which keeps the card's memory use
+# the same whatever the number of draws: 4,000 maps of 128 x 128 cells take
+# 0.26 GB, and a few times that while they are sorted.
+MAPS_PER_BLOCK = 4000
 
 
 def load_evaluation_period(
@@ -818,4 +843,412 @@ def score_crps(
         per_day[area] = {"crps": model_days.cpu(), "crps_climatology": clim_days.cpu()}
 
     out["per_day"] = per_day
+    return out
+
+
+def bg_crps(
+    params: torch.Tensor,
+    obs: torch.Tensor,
+    n_draws: int,
+    seed: int,
+    chunk: int | None = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Estimate the CRPS of predicted Bernoulli-gamma distributions from random draws.
+
+    For every day and cell, ``n_draws`` values are drawn from the predicted
+    distribution and scored as an ensemble with `nzrain.scores.crps_ensemble`.
+
+    Parameters
+    ----------
+    params : torch.Tensor, shape (T, 3, H, W)
+        The predicted parameters for T days: wet-day probability, gamma shape
+        and gamma scale.
+    obs : torch.Tensor, shape (T, H, W)
+        The rainfall that fell, in mm/day, on the same device.
+    n_draws : int
+        Number of draws per day and cell.
+    seed : int
+        Seed of the draws. The same seed, number of draws and block size give
+        the same draws on the same device.
+    chunk : int, optional
+        Days per block. By default, as many as keep a block at about
+        `MAPS_PER_BLOCK` maps: ``MAPS_PER_BLOCK // n_draws``, at least 1.
+
+    Returns
+    -------
+    crps : torch.Tensor, shape (T, H, W)
+        The estimated CRPS in every cell on every day, in mm/day.
+    spread : torch.Tensor, shape (T, H, W)
+        The spread term of each estimate (`nzrain.scores.ensemble_spread`).
+        Divided by ``n_draws - 1`` it is the amount by which the estimate is
+        too high, on average, because the draws are few.
+
+    Notes
+    -----
+    The estimate has two kinds of error. It is noisy: other draws give a
+    slightly different number. And it is a little too high on average, by the
+    spread term divided by ``n_draws - 1`` (see `ensemble_spread`). Both shrink
+    as the number of draws grows. ``docs/crps_draws.md`` measures them.
+    """
+    # Days per block, so that a block holds about `MAPS_PER_BLOCK` maps.
+    if chunk is None:
+        chunk = max(1, MAPS_PER_BLOCK // n_draws)
+
+    # One generator for all the blocks, on the device that holds the parameters.
+    generator = torch.Generator(device=params.device).manual_seed(seed)
+
+    # Space for the spread term of every day and cell, filled block by block.
+    spread = torch.empty_like(obs)
+
+    def draws_for(days: slice) -> torch.Tensor:
+        """Draw the ensemble for a block of days and note its spread term.
+
+        Parameters
+        ----------
+        days : slice
+            The positions of the block's days in the period.
+
+        Returns
+        -------
+        torch.Tensor, shape (n_draws, t, H, W)
+            The draws for those t days.
+        """
+        ens = bg_sample(params[days], n_draws, generator)
+        spread[days] = ensemble_spread(ens)
+        return ens
+
+    # Score the period block by block: each block's draws are made, scored and
+    # thrown away before the next block's.
+    crps = crps_ensemble_chunked(obs, draws_for, len(obs), chunk)
+
+    return crps, spread
+
+
+def bg_draw(params: torch.Tensor, generator: torch.Generator, chunk: int = 256) -> torch.Tensor:
+    """Draw one random value per day and cell from predicted Bernoulli-gamma distributions.
+
+    Parameters
+    ----------
+    params : torch.Tensor, shape (T, 3, H, W)
+        The predicted parameters for T days.
+    generator : torch.Generator
+        Source of randomness, on the same device as ``params``.
+    chunk : int, default 256
+        Days to draw at a time. It limits memory use. The same generator state
+        and block size give the same draws.
+
+    Returns
+    -------
+    torch.Tensor, shape (T, H, W)
+        One draw for every day and cell, in mm/day.
+
+    Notes
+    -----
+    Every cell is drawn on its own, from its own distribution. Over many days,
+    the drawn values at a cell are spread like the cell's predicted rainfall:
+    dry days, ordinary days and the rare very wet day each come up as often as
+    the network says they should. That is what makes draws useful for scores
+    of heavy rain, which a map of means cannot reach.
+
+    A map of draws is not a rain field, however. The network gives no
+    information on how neighbouring cells go together, so a wet draw can sit
+    beside a dry one in the middle of a rain band. Such a map looks speckled
+    and should not be shown or used as a picture of a day's rain.
+    """
+    # `bg_sample` gives (1, t, H, W) for one draw; `[0]` drops the first axis.
+    parts = [
+        bg_sample(params[start : start + chunk], 1, generator)[0]
+        for start in range(0, len(params), chunk)
+    ]
+    return torch.cat(parts)
+
+
+def climatology_draw(
+    clim: Climatology,
+    period: Period,
+    generator: torch.Generator,
+    chunk: int = 20,
+) -> torch.Tensor:
+    """Draw one random value per day and cell from climatology's ensemble.
+
+    Climatology's forecast for a day is the rainfall of the past days of the
+    same calendar month. A draw takes, at each cell separately, the rainfall of
+    one of those days chosen at random.
+
+    Parameters
+    ----------
+    clim : Climatology
+        The baseline, built from the fitting years.
+    period : Period
+        The days to draw for.
+    generator : torch.Generator
+        Source of randomness, on the device that holds the period's rainfall.
+    chunk : int, default 20
+        Days to draw at a time, as in `climatology_crps`.
+
+    Returns
+    -------
+    torch.Tensor, shape (T, H, W)
+        One draw for every day and cell, in mm/day.
+
+    Notes
+    -----
+    The cells are drawn independently, exactly as for the network's
+    distributions (see `bg_draw`), so that the two kinds of draw can be
+    compared. Taking one whole past day would give a real rain field, but that
+    is not what is compared here.
+    """
+    # Copy the climatology's fields to the device that holds the rainfall.
+    device = period.y.device
+    clim = Climatology(members={m: v.to(device) for m, v in clim.members.items()})
+
+    parts = []
+    for start in range(0, len(period.y), chunk):
+        # The block's ensemble: M past days for each of its t days, (M, t, H, W).
+        ens = clim.ensemble(period.months[start : start + chunk])
+
+        # For every day and cell, the position of a member chosen at random:
+        # whole numbers from 0 to M - 1, shape (1, t, H, W).
+        pick = torch.randint(ens.shape[0], (1, *ens.shape[1:]), generator=generator, device=device)
+
+        # `gather` reads, at every day and cell, the member at that position.
+        parts.append(torch.gather(ens, 0, pick)[0])
+
+    return torch.cat(parts)
+
+
+def score_draws(
+    draw_fn: Callable[[int], torch.Tensor],
+    truth: torch.Tensor,
+    period: Period,
+    land: torch.Tensor,
+    n_realisations: int,
+) -> dict:
+    """Score several maps of single random draws with the point scores.
+
+    A "realisation" is one draw for every day and cell of the period. Each
+    realisation is scored like a single-value prediction, with `score_point`.
+    The scores differ a little from one realisation to the next, so several
+    are made, and their mean and spread are reported.
+
+    Parameters
+    ----------
+    draw_fn : callable
+        Called as ``draw_fn(k)`` for k = 0, 1, ..., it must return realisation
+        k: a tensor of shape (T, H, W) on the device of ``truth``.
+    truth : torch.Tensor, shape (T, H, W)
+        The rainfall that fell, in mm/day.
+    period : Period
+        The period the T days belong to.
+    land : torch.Tensor of bool, shape (H, W)
+        True for land cells.
+    n_realisations : int
+        How many realisations to score. At least 2, for a spread.
+
+    Returns
+    -------
+    dict
+        ``"n_realisations"``. ``"domain"`` and ``"land"``: every score of
+        `score_point`, averaged over the realisations. ``"sd"``: for each area,
+        each score's standard deviation between realisations. ``"per_day"``
+        and ``"per_year"``: lists with each realisation's values for the
+        bootstrap by year, as `score_point` returns them.
+
+    Notes
+    -----
+    What these scores can and cannot say follows from how a draw is made (see
+    `bg_draw`). The wet-day intensity, the yearly maximum and the Wasserstein
+    distance look at the amounts at each cell, whatever day they fall on, and
+    are meaningful for draws. The mean absolute error and the RMSE of a draw
+    are much worse than those of the distribution's mean, because a draw
+    scatters around the mean by design. The spectrum score (RALSD) of a draw
+    shows that its maps are speckled.
+    """
+    areas = ("domain", "land")
+
+    # Each realisation's scores and its values for the bootstrap.
+    scored: list[dict] = []
+    for k in range(n_realisations):
+        scored.append(score_point(draw_fn(k), truth, period, land))
+
+    out: dict = {"n_realisations": n_realisations, "sd": {}}
+    for area in areas:
+        # Each score's value in every realisation, then their mean and spread.
+        names = list(scored[0][area])
+        values = {name: [one[area][name] for one in scored] for name in names}
+        out[area] = {name: statistics.fmean(values[name]) for name in names}
+        out["sd"][area] = {name: statistics.stdev(values[name]) for name in names}
+
+    out["per_day"] = [one["per_day"] for one in scored]
+    out["per_year"] = [one["per_year"] for one in scored]
+    return out
+
+
+def wet_day_check(
+    prob: torch.Tensor,
+    truth: torch.Tensor,
+    period: Period,
+    land: torch.Tensor,
+) -> dict:
+    """Compare the predicted chance of a wet day with how often wet days occurred.
+
+    Parameters
+    ----------
+    prob : torch.Tensor, shape (T, H, W)
+        The predicted probability of more than 1 mm, for every day and cell.
+    truth : torch.Tensor, shape (T, H, W)
+        The rainfall that fell, in mm/day.
+    period : Period
+        The period the T days belong to. Its ``nan_days`` are left out.
+    land : torch.Tensor of bool, shape (H, W)
+        True for land cells.
+
+    Returns
+    -------
+    dict
+        For each of ``"domain"`` and ``"land"``:
+
+        - ``wet_prob``: the mean predicted probability over all days and cells;
+        - ``wet_freq``: the share of days and cells with more than 1 mm;
+        - ``abs_bias_wet_prob``: at each cell, the mean predicted probability
+          minus the cell's share of wet days; then the mean over the cells of
+          the absolute value.
+
+    Notes
+    -----
+    This is one simple check and not a study of calibration. If the first two
+    numbers agree, wet days are predicted about as often as they occur, over
+    the area as a whole. The third number says whether that also holds cell by
+    cell. Neither says whether a predicted 70% comes true 70% of the time,
+    which would need the days sorted by their predicted probability.
+    """
+    # The days to score, as in `score_point`.
+    keep = torch.from_numpy(~period.nan_days).to(prob.device)
+    prob = prob[keep]
+
+    # 1.0 where more than 1 mm fell, 0.0 elsewhere: the loss's definition of wet.
+    wet = (truth[keep] > WET_THRESHOLD).to(prob.dtype)
+
+    # At each cell: the mean predicted probability, and the share of wet days.
+    # Added up in 64-bit to avoid rounding error.
+    prob_map = prob.mean(dim=0, dtype=torch.float64)
+    freq_map = wet.mean(dim=0, dtype=torch.float64)
+
+    land = land.to(prob.device)
+    out: dict = {}
+    for area, mask in {"domain": None, "land": land}.items():
+        # Every day has the same cells, so the mean over cells of a cell's
+        # mean over days is the mean over all days and cells.
+        out[area] = {
+            "wet_prob": area_mean(prob_map, mask).item(),
+            "wet_freq": area_mean(freq_map, mask).item(),
+            "abs_bias_wet_prob": area_mean((prob_map - freq_map).abs(), mask).item(),
+        }
+    return out
+
+
+def climatology_wet_probability(clim: Climatology, period: Period) -> torch.Tensor:
+    """Give climatology's chance of a wet day for every day and cell.
+
+    Parameters
+    ----------
+    clim : Climatology
+        The baseline, built from the fitting years.
+    period : Period
+        The days to give it for.
+
+    Returns
+    -------
+    torch.Tensor, shape (T, H, W)
+        For each day, the share of the ensemble members of its calendar month
+        with more than 1 mm at each cell, on the device of the period's
+        rainfall. The members are those of `Climatology.ensemble`.
+    """
+    device = period.y.device
+
+    # One map per calendar month: the share of that month's members over 1 mm.
+    maps = {}
+    for month in range(1, 13):
+        members = clim.ensemble(np.array([month]))[:, 0]  # (M, H, W)
+        maps[month] = (members > WET_THRESHOLD).float().mean(dim=0).to(device)
+
+    # Look up each day's month and stack along the day axis.
+    return torch.stack([maps[int(m)] for m in period.months])
+
+
+def distribution_checks(
+    params: torch.Tensor,
+    truth: torch.Tensor,
+    period: Period,
+    land: torch.Tensor,
+    chunk: int = 256,
+) -> dict:
+    """Compute the scores that need the Bernoulli-gamma parameters themselves.
+
+    Parameters
+    ----------
+    params : torch.Tensor, shape (T, 3, H, W)
+        The predicted parameters for T days.
+    truth : torch.Tensor, shape (T, H, W)
+        The rainfall that fell, in mm/day.
+    period : Period
+        The period the T days belong to. Its ``nan_days`` are left out.
+    land : torch.Tensor of bool, shape (H, W)
+        True for land cells.
+    chunk : int, default 256
+        Days to work on at a time when computing the median.
+
+    Returns
+    -------
+    dict
+        For each of ``"domain"`` and ``"land"``, the three numbers of
+        `wet_day_check` and two more, in mm/day:
+
+        - ``mae_median``: the mean absolute error of the distribution's median;
+        - ``crps_under_1mm``: the part of the CRPS that comes from amounts of
+          1 mm or less being predicted as exactly 0 (see Notes).
+
+    Notes
+    -----
+    The median. Of all single values, the one that minimises the expected
+    absolute error under a distribution is its median, not its mean. Daily
+    rain is skewed, so the median lies below the mean, and at a cell that is
+    more likely dry than wet it is 0. The median's error therefore shows what
+    a single value chosen for the absolute error can reach, beside the mean's.
+
+    The cost of small amounts. The distribution puts a lump of probability
+    1 - p on exactly 0 mm and none between 0 and the 1 mm threshold. When an
+    amount y of 1 mm or less fell, the CRPS is ``y * (1 - 2 p)`` higher than if
+    exactly 0 mm had fell: writing the CRPS as the squared area between the
+    forecast's cumulative probability (1 - p all the way from 0 to 1 mm) and
+    the step at y, moving the step from 0 to y changes the area by
+    ``y * ((1 - p)^2 - p^2)``. ``crps_under_1mm`` is this amount averaged over
+    all days and cells (0 where more than 1 mm fell). It is the difference
+    between the CRPS against the rainfall as it fell and the CRPS against
+    rainfall with every amount of 1 mm or less set to 0.
+    """
+    # The wet-day check, on the predicted probability (the first parameter).
+    out = wet_day_check(params[:, 0], truth, period, land)
+
+    # The days to score, as in `score_point`.
+    keep = torch.from_numpy(~period.nan_days).to(truth.device)
+    truth_kept = truth[keep]
+    p_kept = params[:, 0][keep]
+
+    # The median of every distribution, a block of days at a time: (T, H, W).
+    median = torch.cat(
+        [bg_quantile(params[start : start + chunk], 0.5) for start in range(0, len(params), chunk)]
+    )
+    abs_error_median = (median[keep] - truth_kept).abs()
+
+    # The cost of amounts at or under the threshold: y * (1 - 2 p) there, 0 elsewhere.
+    small = truth_kept <= WET_THRESHOLD
+    cost = torch.where(small, truth_kept * (1.0 - 2.0 * p_kept), torch.zeros_like(truth_kept))
+
+    land = land.to(truth.device)
+    for area, mask in {"domain": None, "land": land}.items():
+        # The mean over cells of each day, then over the days in 64-bit.
+        out[area]["mae_median"] = area_mean(abs_error_median, mask).double().mean().item()
+        out[area]["crps_under_1mm"] = area_mean(cost, mask).double().mean().item()
+
     return out

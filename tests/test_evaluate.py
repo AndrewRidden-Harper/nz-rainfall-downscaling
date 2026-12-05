@@ -9,21 +9,29 @@ import numpy as np
 import pytest
 import torch
 import xarray as xr
+from scipy.stats import gamma
 from torch import nn
 
 from nzrain.benchmark import diagnostics
 from nzrain.climatology import fit_climatology
 from nzrain.data import Period, load_period, load_training_split
 from nzrain.evaluate import (
+    bg_crps,
+    bg_draw,
     bootstrap_cell_scores,
     cell_scores_from_years,
     climatology_crps,
+    climatology_draw,
+    climatology_wet_probability,
+    distribution_checks,
     load_evaluation_period,
     predict_period,
     score_crps,
+    score_draws,
     score_point,
+    wet_day_check,
 )
-from nzrain.losses import bg_mean
+from nzrain.losses import bg_mean, bg_sample
 from nzrain.models import predict_rain
 from nzrain.scores import bootstrap_years, crps_ensemble
 
@@ -621,3 +629,259 @@ def test_bootstrap_of_cell_scores_draws_the_same_years_as_bootstrap_years():
 
     # The replicates differ from each other: years really were resampled.
     assert from_years["domain"]["rmse"].std() > 0
+
+
+def constant_params(p: float, alpha: float, beta: float, shape: tuple[int, int, int]):
+    """Make the same Bernoulli-gamma parameters for every day and cell.
+
+    Parameters
+    ----------
+    p : float
+        Chance of a wet day.
+    alpha : float
+        Gamma shape.
+    beta : float
+        Gamma scale, in mm.
+    shape : tuple of int
+        ``(T, H, W)``: the number of days and the grid.
+
+    Returns
+    -------
+    torch.Tensor, shape (T, 3, H, W)
+        The three parameter maps for each day, as a network would output them.
+    """
+    n_days, height, width = shape
+    return torch.tensor([p, alpha, beta]).view(1, 3, 1, 1).expand(n_days, 3, height, width)
+
+
+def test_crps_from_draws_matches_the_integral_definition():
+    """Check the CRPS from draws against the CRPS worked out by integration.
+
+    The CRPS of a forecast with cumulative probability F, when y fell, is the
+    area between F and the step that jumps from 0 to 1 at y, squared::
+
+        CRPS = integral of (F(x) - [x >= y])^2 dx
+
+    For one Bernoulli-gamma distribution F is known from SciPy, so the integral
+    can be added up on a fine grid of x. The estimate from 400 draws at one
+    cell is noisy, so it is averaged over 1,024 cells that share the same
+    distribution and the same observation; the average must agree with the
+    integral to within 2%.
+    """
+    p, alpha, beta = 0.4, 0.7, 6.0
+
+    # The cumulative probability on a fine grid from 0 to 300 mm: the dry lump
+    # of 0.6 up to the 1 mm threshold, then the gamma's share of the rest.
+    step = 0.001
+    x = np.arange(0.0, 300.0, step)
+    cdf = (1 - p) + p * gamma.cdf(np.maximum(x - 1.0, 0.0), a=alpha, scale=beta)
+
+    # Two days on a 32 x 32 grid: 0 mm fell everywhere on the first day and
+    # 7.5 mm everywhere on the second.
+    obs = torch.tensor([0.0, 7.5]).view(2, 1, 1).expand(2, 32, 32)
+    expected = [float((((cdf - (x >= y)) ** 2) * step).sum()) for y in (0.0, 7.5)]
+
+    # The same from 400 draws per day and cell.
+    params = constant_params(p, alpha, beta, (2, 32, 32))
+    crps, _ = bg_crps(params, obs, n_draws=400, seed=0)
+
+    # One CRPS per day and cell; each day's mean over its cells against the integral.
+    assert crps.shape == (2, 32, 32)
+    assert crps.mean(dim=(1, 2)).tolist() == pytest.approx(expected, rel=2e-2)
+
+
+def test_crps_from_draws_is_the_same_for_the_same_seed():
+    """Check that the draws, and so the CRPS, are fixed by the seed.
+
+    The same seed must give the same numbers again, so that a score can be
+    reproduced. Another seed gives other draws and a slightly different score.
+    """
+    period = toy_period()
+    params = constant_params(0.5, 0.8, 5.0, tuple(period.y.shape))
+
+    first, spread = bg_crps(params, period.y, n_draws=20, seed=3)
+    again, _ = bg_crps(params, period.y, n_draws=20, seed=3)
+    other, _ = bg_crps(params, period.y, n_draws=20, seed=4)
+
+    assert torch.equal(first, again)
+    assert not torch.equal(first, other)
+
+    # The spread term has the CRPS's shape and is positive wherever the draws
+    # of a cell are not all equal.
+    assert spread.shape == period.y.shape
+    assert (spread >= 0).all() and spread.mean() > 0
+
+
+def test_crps_from_draws_goes_through_the_days_in_blocks():
+    """Check the CRPS in blocks of days against the draws made by hand.
+
+    With blocks of 300 days, the 730 days are drawn in three goes from one
+    generator. Drawing the same three blocks here with `bg_sample` and scoring
+    them with `crps_ensemble` must give the same numbers.
+    """
+    period = toy_period()
+    params = constant_params(0.5, 0.8, 5.0, tuple(period.y.shape))
+
+    crps, _ = bg_crps(params, period.y, n_draws=10, seed=0, chunk=300)
+
+    # The same draws: one generator, used block after block.
+    generator = torch.Generator().manual_seed(0)
+    by_hand = torch.cat(
+        [
+            crps_ensemble(period.y[a : a + 300], bg_sample(params[a : a + 300], 10, generator))
+            for a in (0, 300, 600)
+        ]
+    )
+    assert torch.equal(crps, by_hand)
+
+
+def test_one_draw_per_cell_and_day_follows_the_distribution():
+    """Check a map of single draws: one value per cell and day, dry 30% of the time."""
+    params = constant_params(0.7, 0.8, 5.0, (400, 8, 8))
+
+    draw = bg_draw(params, torch.Generator().manual_seed(0), chunk=150)
+    again = bg_draw(params, torch.Generator().manual_seed(0), chunk=150)
+
+    # One value for each day and cell, and the same values for the same seed.
+    assert draw.shape == (400, 8, 8)
+    assert torch.equal(draw, again)
+
+    # 30% of the values are exactly 0, and the rest are above the threshold.
+    assert (draw == 0).float().mean().item() == pytest.approx(0.3, abs=0.01)
+    assert (draw[draw > 0] > 1.0).all()
+
+    # The mean of the draws is the distribution's mean: 0.7 x (1 + 0.8 x 5) = 3.5.
+    assert draw.mean().item() == pytest.approx(3.5, rel=0.03)
+
+
+def test_climatology_draw_picks_each_cell_from_a_past_day_of_the_same_month():
+    """Check that a draw from climatology takes each cell from its own past day.
+
+    Every drawn value must be the rainfall of that cell on some fitting day of
+    the same calendar month. The cells of one day must not all come from the
+    same past day: cells are drawn independently, like the network's draws.
+    """
+    period = toy_period()
+    clim = fit_climatology(period.y, period.months)
+
+    draw = climatology_draw(clim, period, torch.Generator().manual_seed(0), chunk=50)
+    assert draw.shape == period.y.shape
+
+    # Day 40 is in February. Its drawn values against February's members, (D, 8, 8).
+    assert period.months[40] == 2
+    members = clim.ensemble(period.months[40:41])[:, 0]
+
+    # At every cell the drawn value equals one of that cell's members.
+    matches = members == draw[40]
+    assert matches.any(dim=0).all()
+
+    # No single past day supplies every cell of the map.
+    assert not matches.all(dim=(1, 2)).any()
+
+
+def test_scores_of_draws_give_the_mean_and_spread_over_realisations():
+    """Check the scores of several drawn maps against values worked out by hand.
+
+    Three made-up "realisations": the truth plus 0, 1 and 2 mm. Their biases of
+    the mean are 0, 1 and 2 mm, so the mean over realisations is 1 and the
+    standard deviation (dividing by N - 1) is 1.
+    """
+    period = toy_period()
+
+    def draw(realisation: int) -> torch.Tensor:
+        """Give the truth plus the realisation's number, in mm."""
+        return period.y + float(realisation)
+
+    out = score_draws(draw, period.y, period, LAND, n_realisations=3)
+
+    assert out["n_realisations"] == 3
+    for area in ("domain", "land"):
+        assert out[area]["bias_mean"] == pytest.approx(1.0, abs=1e-5)
+        assert out["sd"][area]["bias_mean"] == pytest.approx(1.0, abs=1e-5)
+        assert out[area]["mae"] == pytest.approx(1.0, abs=1e-5)
+
+    # The values kept for the bootstrap: one set per realisation.
+    assert len(out["per_day"]) == len(out["per_year"]) == 3
+    assert out["per_day"][2]["domain"]["error"].mean().item() == pytest.approx(2.0, abs=1e-5)
+
+
+def test_wet_day_check_compares_probability_with_frequency():
+    """Check the wet-day check on a case worked out by hand.
+
+    The rain is over 1 mm on every day in the left half of the grid and never
+    in the right half, so the frequency of a wet day is 0.5 over the grid. A
+    predicted probability of 0.5 everywhere has the right mean, but is wrong by
+    0.5 at every cell.
+    """
+    period = toy_period()
+
+    # 5 mm in the 4 left-hand columns, 0 mm in the 4 right-hand columns.
+    truth = torch.zeros_like(period.y)
+    truth[:, :, :4] = 5.0
+    prob = torch.full_like(period.y, 0.5)
+
+    out = wet_day_check(prob, truth, period, LAND)
+
+    assert out["domain"]["wet_prob"] == pytest.approx(0.5)
+    assert out["domain"]["wet_freq"] == pytest.approx(0.5)
+    assert out["domain"]["abs_bias_wet_prob"] == pytest.approx(0.5)
+
+    # Land is the 3 left-hand columns, where every day is wet.
+    assert out["land"]["wet_freq"] == pytest.approx(1.0)
+    assert out["land"]["abs_bias_wet_prob"] == pytest.approx(0.5)
+
+
+def test_climatology_wet_probability_is_the_share_of_wet_past_days():
+    """Check climatology's wet-day probability against a count by hand."""
+    period = toy_period()
+    clim = fit_climatology(period.y, period.months)
+
+    prob = climatology_wet_probability(clim, period)
+    assert prob.shape == period.y.shape
+
+    # Day 40 is in February: the share of February's members over 1 mm, per cell.
+    members = clim.ensemble(period.months[40:41])[:, 0]
+    assert torch.allclose(prob[40], (members > 1.0).float().mean(dim=0))
+
+
+def test_distribution_checks_on_a_case_worked_out_by_hand():
+    """Check the scores that need the distribution's parameters.
+
+    Every cell and day has a 30% chance of a wet day. Then:
+
+    - the median of every distribution is 0 (a dry day is more likely than
+      not), so the median's mean absolute error is the mean rainfall;
+    - where 1 mm or less fell, the forecast could only say "0 mm", and the
+      CRPS is higher than it would be against exactly 0 mm by the amount that
+      fell times (1 - 2 x 0.3).
+    """
+    period = toy_period()
+    params = constant_params(0.3, 0.8, 5.0, tuple(period.y.shape))
+
+    out = distribution_checks(params, period.y, period, LAND)
+
+    for area, cells in (("domain", period.y), ("land", period.y[:, LAND])):
+        # The median is 0 everywhere, so its absolute error is the rain itself.
+        assert out[area]["mae_median"] == pytest.approx(cells.mean().item(), rel=1e-5)
+
+        # The cost of amounts of 1 mm or less, averaged over all days and cells.
+        small = torch.where(cells <= 1.0, cells, torch.zeros_like(cells))
+        assert out[area]["crps_under_1mm"] == pytest.approx(0.4 * small.mean().item(), rel=1e-5)
+
+        # The wet-day check is included, with the predicted probability of 0.3.
+        assert out[area]["wet_prob"] == pytest.approx(0.3)
+
+
+def test_cost_of_small_amounts_is_what_the_crps_gains_from_them():
+    """Check the formula for the cost of amounts of 1 mm or less against the CRPS itself.
+
+    Ten members, three of them wet: the forecast says "wet with probability
+    0.3". When 0.6 mm fell, its CRPS is higher than when exactly 0 mm fell by
+    0.6 x (1 - 2 x 0.3) = 0.24 mm, which is what `distribution_checks` adds up.
+    """
+    ens = torch.tensor([0.0] * 7 + [1.5, 4.0, 9.0])
+
+    with_drizzle = crps_ensemble(torch.tensor(0.6), ens)
+    with_zero = crps_ensemble(torch.tensor(0.0), ens)
+
+    assert (with_drizzle - with_zero).item() == pytest.approx(0.24, abs=1e-6)
