@@ -13,9 +13,10 @@ with one output map (`docs/design.md`). It was trained with three losses:
   with the day's inputs.
 - **Absolute error.** Lowest when the prediction is the median of that rain.
 - **Squared error on log(1 + rain).** The network predicts log(1 + rain), and its
-  output is turned back to mm/day by exp(output) − 1 before any scoring. The loss is
-  lowest at the mean of the logarithms, and a mean of logarithms turned back is not
-  the mean: it lies below it, closer to the median of the amounts.
+  output is turned back to mm/day by exp(output) − 1, with a negative result set to
+  0, before any scoring. The loss is lowest at the mean of the logarithms, and a mean
+  of logarithms turned back is not the mean: it lies below it, closer to the median
+  of the amounts.
 
 The benchmark paper notes that in its comparison the loss is confounded with other
 choices, and that "a controlled study in which a single backbone architecture is
@@ -85,16 +86,16 @@ This section is written by hand; `scripts/loss_study.py` keeps it when it writes
 
 What changed:
 
-- **MAE falls under both new losses, and absolute error gives the lowest.** 1.863 mm/day against 2.067 over the domain, lower by 0.204, about six times the larger spread; with the log loss 1.911, lower by 0.156. Over land 2.553 and 2.665 against 2.826. Absolute error is the loss that aims at this score.
+- **MAE falls under both new losses, and absolute error gives the lowest.** 1.863 mm/day against 2.067 over the domain, lower by 0.203, about six times the larger spread; with the log loss 1.911, lower by 0.155. Over land 2.553 and 2.665 against 2.826. Absolute error is the loss that aims at this score.
 - **RMSE stays lowest under squared error, the loss that aims at it.** 4.779 against 4.857 with absolute error (about three times the larger spread) and 5.026 with the log loss (about five times). Over land absolute error is no different (5.853 against 5.845, less than the spread), and the log loss is higher (6.186).
-- **Both new losses predict too little rain, by about a quarter of the true mean.** The bias of mean rainfall is −0.792 with absolute error and −0.764 with the log loss, against −0.071 with squared error, where the true mean is 3.318 mm/day. Over land it is −0.911 and −1.011 against −0.086, of 5.189. This is the direction the simplest case shows: for an amount that is mostly small and sometimes large, the median lies below the mean. The fixed median is too dry by 2.7 mm/day. A network that knows the day's weather is too dry by much less, and still by far more than the squared-error network.
+- **Both new losses predict too little rain, by about a quarter of the true mean over the domain and about a fifth over land.** The bias of mean rainfall is −0.792 with absolute error and −0.764 with the log loss, against −0.071 with squared error, where the true mean is 3.318 mm/day. Over land it is −0.911 and −1.011 against −0.086, of 5.189. This is the direction the simplest case shows: for an amount that is mostly small and sometimes large, the median lies below the mean. The fixed median is too dry by 2.7 mm/day. A network that knows the day's weather is too dry by much less, and still by far more than the squared-error network.
 - **The share of wet days moves from too many to about right.** Squared error gives 1 mm or more on 0.454 of the days and cells, where the truth has 0.364: a mean over what could happen is seldom dry. Absolute error gives 0.339 and the log loss 0.381. Over land: 0.538, 0.417 and 0.455, against 0.435.
 - **The log loss brings the spectrum much closer to the truth's.** RALSD is 30.0 dB² against 69.7 with squared error, a gap of about three times the larger spread. Absolute error leaves it where it was (73.4).
 - **The log loss lowers the wet-day intensity further.** SDII is too low by 2.54 mm/day against 1.94 with squared error, a gap of about twice the larger spread (over land 2.84 against 2.19, about 1.5 times). Its Wasserstein distance is also higher (0.907 against 0.689).
 
 What did not change:
 
-- **The yearly maximum stays far too low under all three losses**: by 18.0 mm with squared error, 21.6 with absolute error and 20.6 with the log loss over the domain. Absolute error is a little further off (a gap of 3.6 mm, about 1.8 times the larger spread), and the log loss is within the spread. None of the three brings one value per cell near the heavy rain that fell. On two years this score is the mean of only two yearly maxima at each cell.
+- **The yearly maximum stays far too low under all three losses**: by 18.0 mm with squared error, 21.6 with absolute error and 20.6 with the log loss over the domain. Absolute error is a little further off (a gap of 3.6 mm, about 1.9 times the larger spread), and the log loss is within the spread. None of the three brings one value per cell near the heavy rain that fell. On two years this score is the mean of only two yearly maxima at each cell.
 - **Absolute error changes neither the spectrum nor the wet-day intensity** by more than the spread between runs (RALSD 73.4 against 69.7; SDII −1.79 against −1.94).
 - **No loss of the three is best on every score.** Each of the first two is lowest on the score it aims at, and the two that lower the MAE do it with maps that hold less rain.
 
@@ -105,7 +106,7 @@ What did not change:
 - **One network and one region.** What a loss does to another network, or to rain elsewhere, is not shown.
 - **The losses do not share their settings.** Each has the learning rate and the patience that its own comparison gave (`docs/loss_study_mae_sweep.md`, `docs/loss_study_logmse_sweep.md`, `docs/unet_sweep.md`): 1e-3 and 15 for squared error, 1e-3 and 30 for absolute error, 3e-3 and 30 for the log loss. For the log loss the comparison did not tell the three learning rates apart. So a column compares a loss as trained here, and not the loss alone.
 - **The study's runs were trained after the comparisons, at the settings chosen.** The comparisons keep no networks, so the five runs of each loss were trained again from seeds 0 to 4. Their lowest loss on the early-stopping years is 1.8519 to 1.8705 for absolute error (mean 1.8633, against 1.8628 in its comparison) and 0.2516 to 0.2577 for the log loss (mean 0.2535, against 0.2516). No run failed.
-- **Turning a logarithm back.** The log-loss network's output is turned back by exp(output) − 1 with no correction for the fact that a mean of logarithms turned back lies below the mean. That is part of why its maps are dry, and it was left as it is on purpose: the question is what the loss does, as it is usually used.
+- **Turning a logarithm back.** The log-loss network's output is turned back by exp(output) − 1, with a negative result set to 0 and with no correction for the fact that a mean of logarithms turned back lies below the mean. That is part of why its maps are dry, and it was left as it is on purpose: the question is what the loss does, as it is usually used.
 - **A wet day** is a day with 1 mm or more, as in the SDII of `docs/results.md`.
 
 ## How to reproduce
