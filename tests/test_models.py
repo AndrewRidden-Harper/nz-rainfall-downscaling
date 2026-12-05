@@ -15,9 +15,11 @@ from torch import nn
 from nzrain.data import COARSE_LAT, COARSE_LON, FINE_LAT, FINE_LON
 from nzrain.losses import bernoulli_gamma_nll, bg_mean
 from nzrain.models import (
+    PARAM_FLOOR,
     DeepESD,
     UNet,
     build_model,
+    distribution_parameters,
     double_grid,
     predict_rain,
     resample_to_target,
@@ -138,6 +140,123 @@ def test_predict_rain_leaves_training_mode_unchanged():
     assert model.training
 
 
+def test_deepesd_three_outputs_shape_and_params():
+    """Check DeepESD with three outputs: its shape and its exact number of weights.
+
+    Only the dense layer changes. It gives 3 x 16,384 values in place of
+    16,384, so it holds 256 x 49,152 weights and 49,152 offsets: 12,632,064.
+    With the convolutions' 18,301 the network has 12,650,365 weights, three
+    times the dense layer of the one-output network. The U-Net needs 34 more
+    weights for the same change, because its last layer is shared by all cells.
+    """
+    torch.manual_seed(0)
+    model = DeepESD(n_out=3)
+    x = torch.randn(2, 15, 16, 16)
+
+    # Three maps per day on the 128 x 128 grid.
+    assert model(x).shape == (2, 3, 128, 128)
+
+    # The dense layer alone, then the whole network.
+    assert sum(p.numel() for p in model.out.parameters()) == 12_632_064
+    assert sum(p.numel() for p in model.parameters()) == 12_650_365
+
+    # Any other number of outputs is refused.
+    with pytest.raises(ValueError, match="n_out"):
+        DeepESD(n_out=2)  # ty: ignore[invalid-argument-type]
+
+
+def test_deepesd_distribution_outputs_are_valid_parameters():
+    """Check the three-output DeepESD: a probability and two positive numbers.
+
+    As for the U-Net, the Bernoulli-gamma loss takes logarithms of all three,
+    so they must be valid whatever the weights are. The inputs are 5 times
+    larger than real standardised inputs, to push the outputs around.
+    """
+    torch.manual_seed(0)
+    model = DeepESD(n_out=3)
+    out = model(5 * torch.randn(2, 15, 16, 16))
+    p, alpha, beta = out[:, 0], out[:, 1], out[:, 2]
+
+    assert ((p > 0) & (p < 1)).all()
+    assert (alpha > 0).all()
+    assert (beta > 0).all()
+
+    # The loss of these outputs against some rainfall is an ordinary number.
+    rain = torch.rand(2, 128, 128) * 10
+    assert torch.isfinite(bernoulli_gamma_nll(out, rain))
+
+    # `predict_rain` gives the mean of the distributions, never negative.
+    rain_mean = predict_rain(model, "bg", torch.randn(2, 15, 16, 16), None, None)
+    assert rain_mean.shape == (2, 128, 128)
+    assert (rain_mean >= 0).all()
+
+
+def test_deepesd_with_one_output_is_unchanged():
+    """Check that the one-output DeepESD is the network it was before.
+
+    The runs already trained and scored used the one-output network. Giving the
+    class a choice of outputs must not change that network at all: for the same
+    seed it must start from the same weights and compute the same numbers, to
+    the bit. The test builds the original layers by hand, in the original
+    order, from the same seed, and compares.
+    """
+    # The network as the class builds it, by default and when asked for one output.
+    torch.manual_seed(0)
+    by_default = DeepESD()
+    torch.manual_seed(0)
+    one_output = DeepESD(n_out=1)
+
+    # The original four layers, made in the original order from the same seed.
+    torch.manual_seed(0)
+    conv_1 = nn.Conv2d(15, 50, kernel_size=3, padding=1)
+    conv_2 = nn.Conv2d(50, 25, kernel_size=3, padding=1)
+    conv_3 = nn.Conv2d(25, 1, kernel_size=3, padding=1)
+    dense = nn.Linear(256, 16_384)
+
+    # The original calculation on some inputs.
+    x = torch.randn(3, 15, 16, 16)
+    h = torch.relu(conv_3(torch.relu(conv_2(torch.relu(conv_1(x))))))
+    expected = dense(torch.flatten(h, start_dim=1)).view(3, 1, 128, 128)
+
+    # `torch.equal` is True only if every value is identical.
+    assert torch.equal(by_default(x), expected)
+    assert torch.equal(one_output(x), expected)
+
+
+def test_distribution_parameters_are_valid_and_shared():
+    """Check the step that turns three unbounded maps into distribution parameters.
+
+    Both networks end with this step when they have three outputs: a sigmoid
+    for the chance of a wet day, and a softplus plus a small floor for the
+    gamma shape and scale. The test checks the formula on known numbers, and
+    that very large and very small inputs still give valid parameters.
+    """
+    # Three channels of known values at one cell: 0, 0 and 0.
+    out = distribution_parameters(torch.zeros(1, 3, 1, 1))
+
+    # sigmoid(0) = 0.5, and softplus(0) = log(2), plus the floor.
+    assert out[0, 0, 0, 0].item() == pytest.approx(0.5)
+    assert out[0, 1, 0, 0].item() == pytest.approx(np.log(2) + PARAM_FLOOR)
+    assert out[0, 2, 0, 0].item() == pytest.approx(np.log(2) + PARAM_FLOOR)
+
+    # Extreme inputs: the probability stays within 0 to 1 and the other two
+    # stay at or above the floor.
+    extreme = distribution_parameters(torch.tensor([-50.0, 50.0]).repeat(3, 1).reshape(1, 3, 1, 2))
+    assert ((extreme[:, 0] >= 0) & (extreme[:, 0] <= 1)).all()
+    assert (extreme[:, 1:] >= PARAM_FLOOR).all()
+
+    # The U-Net's three-channel output is this step applied to its last layer.
+    torch.manual_seed(0)
+    unet = UNet(n_out=3)
+    x, terrain, terrain64 = random_inputs(1)
+    seen = {}
+    # A hook records what the last layer gives before the step is applied.
+    handle = unet.head.register_forward_hook(lambda module, args, output: seen.update(raw=output))
+    result = unet(x, terrain, terrain64)
+    handle.remove()
+    assert torch.equal(result, distribution_parameters(seen["raw"]))
+
+
 def test_build_model_by_name():
     """Check that a network can be made from the name saved with a run.
 
@@ -155,20 +274,27 @@ def test_build_model_by_name():
 
 
 def test_build_model_sets_the_outputs_from_the_kind():
-    """Check that the kind of output chooses the U-Net's number of channels.
+    """Check that the kind of output chooses each network's number of outputs.
 
     A run saves its network's name and its kind. Together they must rebuild the
-    same network: one output channel for rainfall itself (``"mse"``), three for
+    same network: one output per cell for rainfall itself (``"mse"``), three for
     the parameters of a distribution (``"bg"``).
     """
     for kind, n_out in (("mse", 1), ("bg", 3)):
-        model = build_model("unet", kind)
-        assert isinstance(model, UNet)
-        assert model.head.out_channels == n_out
+        # The U-Net's last layer has one channel per output.
+        unet = build_model("unet", kind)
+        assert isinstance(unet, UNet)
+        assert unet.head.out_channels == n_out
 
-    # DeepESD has one output per cell and cannot describe a distribution.
-    with pytest.raises(ValueError, match="deepesd"):
-        build_model("deepesd", "bg")
+        # DeepESD's dense layer has 16,384 values per output.
+        deepesd = build_model("deepesd", kind)
+        assert isinstance(deepesd, DeepESD)
+        assert deepesd.out.out_features == n_out * 128 * 128
+
+    # A kind that is not known is an error for either network.
+    for name in ("deepesd", "unet"):
+        with pytest.raises(ValueError, match="kind"):
+            build_model(name, "no-such-kind")  # ty: ignore[invalid-argument-type]
 
 
 # ----------------------------------------------------------------------------

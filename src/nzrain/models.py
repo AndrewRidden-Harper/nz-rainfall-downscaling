@@ -18,7 +18,7 @@ from torch import nn
 from nzrain.data import COARSE_LAT, COARSE_LON, FINE_LAT, FINE_LON
 from nzrain.losses import bg_mean
 
-# The smallest value the U-Net may give for the gamma distribution's shape and
+# The smallest value a network may give for the gamma distribution's shape and
 # scale. Both must be above 0, and the loss takes their logarithms, so a value
 # that came out as exactly 0 would stop training.
 PARAM_FLOOR = 1e-3
@@ -29,6 +29,43 @@ PARAM_FLOOR = 1e-3
 #     commit 950e74927ca8af2898458e0e5dea4d2bf78e60f0.
 # That code is under the MIT License, Copyright (c) 2026 CORDEX. The full licence
 # text is in LICENSES/ml-benchmark-MIT.txt in this repository.
+
+
+def distribution_parameters(out: torch.Tensor) -> torch.Tensor:
+    """Turn three unbounded maps per day into valid Bernoulli-gamma parameters.
+
+    A network's last layer gives any real numbers. The Bernoulli-gamma
+    distribution needs a probability and two positive numbers at every cell, and
+    its loss takes logarithms of all three. This step makes them valid whatever
+    the weights are. Both networks end with it when they have three outputs.
+
+    Parameters
+    ----------
+    out : torch.Tensor, shape (B, 3, H, W)
+        The last layer's output for B days: three maps of any real numbers.
+
+    Returns
+    -------
+    torch.Tensor, shape (B, 3, H, W)
+        Channel 0: the probability of a wet day, between 0 and 1. Channel 1:
+        the gamma shape (alpha), positive. Channel 2: the gamma scale (beta),
+        in mm, positive.
+
+    Examples
+    --------
+    >>> distribution_parameters(torch.zeros(1, 3, 1, 1)).flatten()
+    tensor([0.5000, 0.6941, 0.6941])
+    """
+    # The probability of a wet day: the sigmoid squeezes any number into 0 to 1.
+    p = torch.sigmoid(out[:, 0])
+
+    # The gamma shape and scale: softplus, log(1 + exp(z)), turns any number
+    # into a positive one, and the small floor keeps it away from 0.
+    alpha = F.softplus(out[:, 1]) + PARAM_FLOOR
+    beta = F.softplus(out[:, 2]) + PARAM_FLOOR
+
+    # Put the three maps back along the channel axis. Shape: (B, 3, H, W).
+    return torch.stack([p, alpha, beta], dim=1)
 
 
 class DeepESD(nn.Module):
@@ -46,6 +83,11 @@ class DeepESD(nn.Module):
        rainfall as its own weighted sum of all 256 numbers. Nothing ties
        neighbouring cells together: each has its own 256 weights and one offset.
 
+    With three outputs the dense layer gives three values per cell in place of
+    one, and they become the parameters of a Bernoulli-gamma distribution. The
+    benchmark paper's DeepESD-IDL is this network trained with that loss
+    (Rampal et al. 2026, sect. 2.3.1).
+
     Parameters
     ----------
     n_in : int, default 15
@@ -54,12 +96,19 @@ class DeepESD(nn.Module):
         Rows and columns of the coarse input grid.
     out_hw : tuple of int, default (128, 128)
         Rows and columns of the fine output grid.
+    n_out : {1, 3}, default 1
+        Number of output maps. 1: the rainfall itself. 3: the three parameters
+        of a Bernoulli-gamma distribution at every cell.
 
     Notes
     -----
     With the default sizes the network has 4,228,989 weights. The three
     convolutions hold 18,301 of them. The dense layer holds the rest:
     256 x 16,384 weights plus 16,384 offsets.
+
+    With three outputs the dense layer is three times as large, 12,632,064
+    weights, and the network has 12,650,365. Every cell gets its own 256
+    weights and one offset for each of its three parameters.
 
     Because the dense layer connects every coarse point to every fine cell, the
     network does not need the two grids to cover the same area (they do not: see
@@ -71,13 +120,20 @@ class DeepESD(nn.Module):
         n_in: int = 15,
         in_hw: tuple[int, int] = (16, 16),
         out_hw: tuple[int, int] = (128, 128),
+        n_out: Literal[1, 3] = 1,
     ):
         # Let PyTorch's `nn.Module` set itself up first. It is what keeps track of
         # the layers defined below and of their weights.
         super().__init__()
 
-        # Remember the output grid, to give the output its map shape in `forward`.
+        # One output map for rainfall itself, or three for a distribution.
+        if n_out not in (1, 3):
+            raise ValueError(f"n_out must be 1 or 3, not {n_out!r}.")
+
+        # Remember the output grid and the number of maps, to give the output
+        # its shape in `forward`.
         self.out_hw = out_hw
+        self.n_out = n_out
 
         # Convolution 1: from the 15 input fields to 50 feature maps. Each feature
         # map is a new field on the same grid, built from all 15 inputs.
@@ -93,7 +149,8 @@ class DeepESD(nn.Module):
 
         # The dense layer: from the single feature map, flattened to a list of
         # 16 x 16 = 256 numbers, to 128 x 128 = 16,384 outputs, one per fine cell.
-        self.out = nn.Linear(in_hw[0] * in_hw[1], out_hw[0] * out_hw[1])
+        # With three outputs it gives 3 x 16,384 = 49,152 numbers: three per cell.
+        self.out = nn.Linear(in_hw[0] * in_hw[1], n_out * out_hw[0] * out_hw[1])
 
     def forward(
         self,
@@ -115,9 +172,12 @@ class DeepESD(nn.Module):
 
         Returns
         -------
-        torch.Tensor, shape (B, 1, 128, 128)
-            One map per day, with a channel axis of length 1. The values are
-            unbounded and can be negative: use `predict_rain` to get rainfall.
+        torch.Tensor, shape (B, n_out, 128, 128)
+            With one output: one map per day, with a channel axis of length 1.
+            The values are unbounded and can be negative: use `predict_rain` to
+            get rainfall. With three outputs: the probability of a wet day
+            (0 to 1), the gamma shape (positive) and the gamma scale in mm
+            (positive), as `distribution_parameters` gives them.
         """
         # Convolution, then ReLU. ReLU replaces every negative value by 0. Without
         # a non-linear step like this between the layers, the whole network could
@@ -135,12 +195,20 @@ class DeepESD(nn.Module):
         # `start_dim=1` keeps axis 0, the days, as it is.
         x = torch.flatten(x, start_dim=1)
 
-        # The dense layer: (B, 256) to (B, 16384).
+        # The dense layer: (B, 256) to (B, n_out x 16384).
         x = self.out(x)
 
-        # Fold each day's row of 16,384 numbers back into a map with a channel
-        # axis: (B, 1, 128, 128).
-        return x.view(x.shape[0], 1, *self.out_hw)
+        # Fold each day's row of numbers back into maps along a channel axis:
+        # (B, n_out, 128, 128). With three outputs the first 16,384 numbers are
+        # the first map, the next 16,384 the second, and the last the third.
+        out = x.view(x.shape[0], self.n_out, *self.out_hw)
+
+        # One output: it is the rainfall, with no further step.
+        if self.n_out == 1:
+            return out
+
+        # Three outputs: turn the three maps into valid distribution parameters.
+        return distribution_parameters(out)
 
 
 def target_sampling_grid(
@@ -552,18 +620,10 @@ class UNet(nn.Module):
         if self.n_out == 1:
             return out
 
-        # Three outputs: any real numbers so far. Turn each into a valid
-        # parameter of the Bernoulli-gamma distribution.
-        # - The probability of a wet day: the sigmoid squeezes any number into 0 to 1.
-        p = torch.sigmoid(out[:, 0])
-
-        # - The gamma shape and scale: softplus, log(1 + exp(z)), turns any
-        #   number into a positive one, and the small floor keeps it away from 0.
-        alpha = F.softplus(out[:, 1]) + PARAM_FLOOR
-        beta = F.softplus(out[:, 2]) + PARAM_FLOOR
-
-        # Put the three maps back along the channel axis. Shape: (B, 3, 128, 128).
-        return torch.stack([p, alpha, beta], dim=1)
+        # Three outputs: any real numbers so far. Turn them into valid
+        # parameters of the Bernoulli-gamma distribution: a probability and two
+        # positive numbers. Shape: (B, 3, 128, 128).
+        return distribution_parameters(out)
 
 
 def build_model(name: str, kind: Literal["mse", "bg"] = "mse") -> nn.Module:
@@ -577,7 +637,7 @@ def build_model(name: str, kind: Literal["mse", "bg"] = "mse") -> nn.Module:
     kind : {"mse", "bg"}, default "mse"
         What the network outputs. ``"mse"``: one value per cell, the rainfall.
         ``"bg"``: three values per cell, the parameters of a Bernoulli-gamma
-        distribution. Only the U-Net can do the second.
+        distribution.
 
     Returns
     -------
@@ -587,18 +647,19 @@ def build_model(name: str, kind: Literal["mse", "bg"] = "mse") -> nn.Module:
     Raises
     ------
     ValueError
-        If the name is not a known network, or the network cannot give that
-        kind of output.
+        If the name is not a known network or the kind is not a known kind of
+        output.
     """
+    # One output for rainfall itself, three for a distribution's parameters.
+    if kind not in ("mse", "bg"):
+        raise ValueError(f"Unknown kind of output: {kind!r}")
+    n_out = 1 if kind == "mse" else 3
+
     if name == "deepesd":
-        # DeepESD has one output per cell.
-        if kind != "mse":
-            raise ValueError(f"The deepesd network cannot give outputs of kind {kind!r}.")
-        return DeepESD()
+        return DeepESD(n_out=n_out)
 
     if name == "unet":
-        # One output for rainfall itself, three for a distribution's parameters.
-        return UNet(n_out=1 if kind == "mse" else 3)
+        return UNet(n_out=n_out)
 
     raise ValueError(f"Unknown model name: {name!r}")
 

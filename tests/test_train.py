@@ -402,3 +402,53 @@ def test_usual_settings_depend_on_the_kind_of_output():
     assert usual_settings("deepesd", "mse") == {"lr": 3e-4, "patience": 15, "max_epochs": 300}
     assert usual_settings("unet", "mse") == {"lr": 1e-3, "patience": 15, "max_epochs": 300}
     assert usual_settings("unet", "bg") == {"lr": 3e-4, "patience": 15, "max_epochs": 300}
+
+
+def test_deepesd_memorises_eight_days_with_the_distribution_loss():
+    """Check that DeepESD with three outputs can learn 8 days by heart.
+
+    The same test as for the U-Net above, for the other network: DeepESD's
+    dense layer gives three values per cell, which become the parameters of a
+    Bernoulli-gamma distribution, and the network is trained with the negative
+    log-likelihood. The loss must fall to less than half of where it started
+    and be a finite number at every step.
+    """
+    torch.manual_seed(0)
+
+    # 8 days of random inputs. DeepESD takes no terrain.
+    x = torch.randn(8, 15, 16, 16)
+
+    # Smooth "rainfall" between 0 and 10 mm with some cells at or under 1 mm,
+    # so both the dry and the wet branch of the loss are used.
+    small = torch.rand(8, 1, 4, 4) * 10
+    y = F.interpolate(small, size=(128, 128), mode="bilinear", align_corners=False)[:, 0]
+    assert 0 < (y <= 1.0).float().mean() < 0.5
+    days = make_period(x, y)
+
+    # One batch of 8 days per epoch, so 60 epochs are 60 update steps, with
+    # early stopping switched off by a patience as long as the run.
+    model = DeepESD(n_out=3)
+    cfg = TrainConfig(
+        model="deepesd",
+        kind="bg",
+        lr=1e-3,
+        batch_size=8,
+        max_epochs=60,
+        patience=60,
+        device="cpu",
+    )
+    result = train(cfg, model, days, days, None, None)
+
+    # Every recorded loss is a finite number.
+    losses = [row[key] for row in result.history for key in ("fit_loss", "val_loss")]
+    assert all(math.isfinite(loss) for loss in losses)
+
+    # The lowest loss reached is less than half of the loss before any update.
+    first = result.history[0]["fit_loss"]
+    best = min(row["val_loss"] for row in result.history)
+    assert first > 0
+    assert best < 0.5 * first
+
+    # The network that comes back holds the best epoch's weights.
+    again = evaluate_loss(model, "bg", days, None, None)
+    assert again == pytest.approx(best, rel=1e-5)
