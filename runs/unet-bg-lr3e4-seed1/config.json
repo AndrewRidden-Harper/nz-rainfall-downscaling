@@ -1,0 +1,13 @@
+{
+  "model": "unet",
+  "kind": "bg",
+  "lr": 0.0003,
+  "batch_size": 32,
+  "max_epochs": 300,
+  "patience": 15,
+  "clip_norm": 1.0,
+  "seed": 1,
+  "device": "cuda",
+  "git_commit": "58aa4558aca7433fafa125ce5174ba7b49b880a8",
+  "torch_version": "2.15.0+cu132"
+}
