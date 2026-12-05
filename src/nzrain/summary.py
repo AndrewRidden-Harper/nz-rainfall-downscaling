@@ -60,7 +60,8 @@ def bootstrap_run(
         score: the score's value in each replicate. The scores are ``mae``,
         ``crps``, ``crps_climatology``, and the cell-by-cell scores ``rmse``,
         ``bias_mean``, ``abs_bias_mean``, ``bias_sdii``, ``abs_bias_sdii``,
-        ``bias_rx1day`` and ``abs_bias_rx1day``.
+        ``bias_rx1day`` and ``abs_bias_rx1day``. A score whose daily values
+        were not saved is left out: maps of single random draws have no CRPS.
     """
     # The year of each scored day.
     years = per_day["years"].numpy()
@@ -71,6 +72,9 @@ def bootstrap_run(
     # The scores that are a mean of daily values, recomputed from those.
     for area in AREAS:
         for score, daily_name in DAILY_SCORES.items():
+            # Skip a score whose daily values this run does not have.
+            if daily_name not in per_day[area]:
+                continue
             replicates = bootstrap_years(per_day[area][daily_name], years, n_boot, seed)
             out[area][score] = replicates.double()
 
@@ -97,8 +101,9 @@ def bootstrap_model(
     Returns
     -------
     dict
-        As `bootstrap_run`, for the mean over the runs, with one more score,
-        ``skill``: the CRPS skill score against climatology in each replicate.
+        As `bootstrap_run`, for the mean over the runs, with one more score
+        where the runs have a CRPS, ``skill``: the CRPS skill score against
+        climatology in each replicate.
 
     Notes
     -----
@@ -120,7 +125,8 @@ def bootstrap_model(
 
         # The skill score of each replicate: the share of climatology's CRPS
         # that the model removes on that resampled period.
-        out[area]["skill"] = 1.0 - out[area]["crps"] / out[area]["crps_climatology"]
+        if "crps" in out[area]:
+            out[area]["skill"] = 1.0 - out[area]["crps"] / out[area]["crps_climatology"]
 
     return out
 

@@ -15,10 +15,18 @@ the bootstrap from ``~/data/cordex-ml-bench/outputs/<run>/``. It scores nothing
 itself, so it can be run as often as needed. The summary is saved as a JSON
 file and printed as Markdown tables, after a table of the training runs.
 
+With ``--draws``, the models that predict a distribution get a second entry
+each, named with ``-draws`` at the end: the scores of maps made of one random
+draw per cell and day, which ``scripts/evaluate.py`` saves beside the scores
+of the single-value prediction. They are summarised and compared like any
+other model.
+
 Usage:
     uv run python scripts/summarise.py --period test_hist --runs runs/deepesd-mse-seed*
     uv run python scripts/summarise.py --period test_hist \
         --runs runs/deepesd-mse-seed* runs/unet-mse-seed*
+    uv run python scripts/summarise.py --period test_hist --draws \
+        --runs runs/deepesd-mse-p15-seed? runs/unet-mse-seed? runs/unet-bg-seed?
 """
 
 import argparse
@@ -50,6 +58,13 @@ ROWS = [
     ("ralsd", "RALSD (dB²)", 1),
     ("crps", "CRPS (mm/day)", 3),
     ("skill", "CRPS skill against climatology", 3),
+    # The rows below exist only for models that predict a distribution.
+    ("mae_median", "MAE of the distribution's median (mm/day)", 3),
+    ("crps_under_1mm", "Part of CRPS from amounts of 1 mm or less (mm/day)", 4),
+    ("crps_fair_gap", "CRPS estimate minus the fair estimate (mm/day)", 4),
+    ("wet_prob", "Mean predicted probability of more than 1 mm", 4),
+    ("wet_freq", "Share of days with more than 1 mm", 4),
+    ("abs_bias_wet_prob", "Mean absolute difference of the two, cell by cell", 4),
 ]
 
 
@@ -112,21 +127,60 @@ def load_run(run: Path, period: str, outputs_dir: Path) -> tuple[dict, dict, dic
     return entry, per_day, per_year
 
 
-def with_interval(entry: dict, decimals: int) -> str:
+def load_draws(run: Path, period: str, outputs_dir: Path) -> tuple[dict, list] | None:
+    """Read what was saved for a run's maps of single random draws, if anything.
+
+    Parameters
+    ----------
+    run : Path
+        The run's folder, which holds its ``scores.json``.
+    period : str
+        The period's name, such as ``"test_hist"``.
+    outputs_dir : Path
+        The folder that holds each run's large files.
+
+    Returns
+    -------
+    scores : dict
+        For each area, the draws' scores averaged over the realisations (a
+        realisation is one draw for every day and cell of the period).
+    pairs : list of (per_day, per_year)
+        Each realisation's values for the bootstrap.
+
+    ``None`` if the run's entry has no ``"draws"`` part: the model predicts a
+    single value, so there is nothing to draw from.
+    """
+    entry = json.loads((run / "scores.json").read_text())[period]
+    if "draws" not in entry:
+        return None
+    label = entry["years"].replace(" to ", "_")
+
+    # The realisations' values, saved as two lists of equal length.
+    folder = outputs_dir / run.name
+    per_day = torch.load(folder / f"per_day_draws_{label}.pt", map_location="cpu")
+    per_year = torch.load(folder / f"per_year_draws_{label}.pt", map_location="cpu")
+
+    scores = {area: entry["draws"][area] for area in AREAS}
+    return scores, list(zip(per_day, per_year, strict=True))
+
+
+def with_interval(entry: dict | None, decimals: int) -> str:
     """Write a value and, where there is one, its interval.
 
     Parameters
     ----------
-    entry : dict
+    entry : dict or None
         A dict with the value under ``"mean"`` or ``"difference"``, and the
-        interval (or ``None``) under ``"ci"``.
+        interval (or ``None``) under ``"ci"``. ``None`` for a score that the
+        model does not have.
     decimals : int
         Decimal places to show.
 
     Returns
     -------
     str
-        The value, followed by the interval in square brackets if there is one.
+        The value, followed by the interval in square brackets if there is
+        one. A dash for a score the model does not have.
 
     Examples
     --------
@@ -134,7 +188,11 @@ def with_interval(entry: dict, decimals: int) -> str:
     '2.50 [2.25, 2.75]'
     >>> with_interval({"difference": -1.0, "ci": None}, 1)
     '-1.0'
+    >>> with_interval(None, 1)
+    '–'
     """
+    if entry is None:
+        return "–"
     value = entry["mean"] if "mean" in entry else entry["difference"]
     text = f"{value:.{decimals}f}"
     if entry["ci"] is not None:
@@ -176,6 +234,15 @@ def scores_table(area: str, baseline: str, models: dict) -> str:
     | Score | clim | net, mean of 2 runs | SD over runs |
     |---|---|---|---|
     | MAE (mm/day) | 6.000 | 3.500 [3.000, 4.000] | 0.2500 |
+
+    A score that only some models have gets a row, with a dash for the others:
+
+    >>> net["mae_median"] = {"mean": 3.25, "sd": 0.5, "ci": None}
+    >>> print(scores_table("land", "clim", models))
+    | Score | clim | net, mean of 2 runs | SD over runs |
+    |---|---|---|---|
+    | MAE (mm/day) | 6.000 | 3.500 [3.000, 4.000] | 0.2500 |
+    | MAE of the distribution's median (mm/day) | – | 3.250 | 0.5000 |
     """
     # The models other than the baseline, in the order given.
     others = [name for name in models if name != baseline]
@@ -189,16 +256,18 @@ def scores_table(area: str, baseline: str, models: dict) -> str:
     lines = ["| " + " | ".join(header) + " |", "|---" * len(header) + "|"]
 
     for score, title, decimals in ROWS:
-        # Leave out a score this area does not have (RALSD over land).
-        if score not in models[baseline]["summary"][area]:
+        # Leave out a score that no model has for this area (RALSD over land).
+        if not any(score in model["summary"][area] for model in models.values()):
             continue
 
-        cells = [title, with_interval(models[baseline]["summary"][area][score], decimals)]
+        # `get` gives None for a model without the score, which is shown as a dash.
+        cells = [title, with_interval(models[baseline]["summary"][area].get(score), decimals)]
         for name in others:
-            entry = models[name]["summary"][area][score]
+            entry = models[name]["summary"][area].get(score)
 
             # The spread over runs: one more decimal place, since it is small.
-            spread = "–" if entry["sd"] is None else f"{entry['sd']:.{decimals + 1}f}"
+            no_spread = entry is None or entry["sd"] is None
+            spread = "–" if no_spread else f"{entry['sd']:.{decimals + 1}f}"
             cells += [with_interval(entry, decimals), spread]
         lines.append("| " + " | ".join(cells) + " |")
 
@@ -238,22 +307,23 @@ def differences_table(area: str, comparisons: dict) -> str:
     header = ["Score", *comparisons]
     lines = ["| " + " | ".join(header) + " |", "|---" * len(header) + "|"]
 
-    # The first comparison says which scores this area has.
-    first = next(iter(comparisons.values()))[area]
-
     for score, title, decimals in ROWS:
-        # Leave out a score this area does not have (RALSD over land).
-        if score not in first:
+        # Leave out a score that no comparison has for this area. A comparison
+        # has a score only if both of its models do.
+        if not any(score in pair[area] for pair in comparisons.values()):
             continue
 
+        # A dash where one of the two models lacks the score.
         cells = [title]
-        cells += [with_interval(pair[area][score], decimals) for pair in comparisons.values()]
+        cells += [with_interval(pair[area].get(score), decimals) for pair in comparisons.values()]
         lines.append("| " + " | ".join(cells) + " |")
 
     return "\n".join(lines)
 
 
-def training_row(name: str, lr: float, patience: int, history: list[dict]) -> str:
+def training_row(
+    name: str, lr: float, patience: int, history: list[dict], decimals: int = 2
+) -> str:
     """Write one training run as a row of a Markdown table.
 
     Parameters
@@ -268,6 +338,8 @@ def training_row(name: str, lr: float, patience: int, history: list[dict]) -> st
         The run's training curve, one dict per epoch as read from its
         ``history.csv``: ``epoch``, ``fit_loss``, ``val_loss`` and ``seconds``,
         all as text.
+    decimals : int, default 2
+        Decimal places for the loss.
 
     Returns
     -------
@@ -294,7 +366,7 @@ def training_row(name: str, lr: float, patience: int, history: list[dict]) -> st
 
     return (
         f"| {name} | {lr:.0e} | {patience} | {len(history)} | {best['epoch']} "
-        f"| {float(best['val_loss']):.2f} | {seconds:.1f} |"
+        f"| {float(best['val_loss']):.{decimals}f} | {seconds:.1f} |"
     )
 
 
@@ -309,8 +381,13 @@ def training_table(runs: list[Path]) -> str:
     Returns
     -------
     str
-        The table. The loss is the mean squared error on the early-stopping
-        years, in mm squared.
+        The table. The loss is the one each run was trained with, measured on
+        the early-stopping years: the mean squared error in mm squared for a
+        network that predicts one value (kind ``"mse"``), and the mean
+        negative log-likelihood for one that predicts a Bernoulli-gamma
+        distribution (kind ``"bg"``). The two cannot be compared with each
+        other. The second varies less between runs and is shown with four
+        decimal places.
     """
     lines = [
         "| Run | Learning rate | Patience | Epochs run | Best epoch "
@@ -322,7 +399,8 @@ def training_table(runs: list[Path]) -> str:
         config = json.loads((run / "config.json").read_text())
         with (run / "history.csv").open() as f:
             history = list(csv.DictReader(f))
-        lines.append(training_row(run.name, config["lr"], config["patience"], history))
+        decimals = 4 if config["kind"] == "bg" else 2
+        lines.append(training_row(run.name, config["lr"], config["patience"], history, decimals))
 
     return "\n".join(lines)
 
@@ -333,6 +411,11 @@ def main() -> None:
     parser.add_argument("--runs", type=Path, nargs="+", required=True, help="the networks' runs")
     parser.add_argument("--baseline", type=Path, default=Path("runs/climatology"))
     parser.add_argument("--period", choices=PERIODS, default="val")
+    parser.add_argument(
+        "--draws",
+        action="store_true",
+        help="also summarise maps of single random draws, for the models that have them",
+    )
     parser.add_argument("--n-boot", type=int, default=10_000, help="bootstrap replicates")
     parser.add_argument("--seed", type=int, default=0, help="seed for the choice of years")
     parser.add_argument(
@@ -382,6 +465,30 @@ def main() -> None:
             "scored_at_commits": sorted({entry["git_commit"] for entry, _, _ in loaded}),
             "summary": summarise_model([entry for entry, _, _ in loaded], boots[name]),
         }
+
+    # Maps of single random draws, for the models whose runs all have them.
+    # Each becomes one more model, named after the model it was drawn from and
+    # placed after all the others.
+    if args.draws:
+        for name, runs in groups.items():
+            drawn = [load_draws(run, args.period, args.outputs_dir) for run in runs]
+            if any(one is None for one in drawn):
+                continue
+            drawn = [one for one in drawn if one is not None]
+
+            # The bootstrap of the mean over the runs and over each run's
+            # realisations: every realisation counts as one member of the mean.
+            # Every run has the same number of them, so this is the mean over
+            # the runs of each run's mean over its realisations.
+            pairs = [pair for _, run_pairs in drawn for pair in run_pairs]
+            boots[f"{name}-draws"] = bootstrap_model(pairs, land, args.n_boot, args.seed)
+
+            models[f"{name}-draws"] = {
+                "n_runs": len(runs),
+                "runs": [run.name for run in runs],
+                "realisations_per_run": len(drawn[0][1]),
+                "summary": summarise_model([scores for scores, _ in drawn], boots[f"{name}-draws"]),
+            }
 
     # A comparison only means something if every run was scored on the same days.
     if len(period_facts) != 1:

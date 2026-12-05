@@ -118,6 +118,28 @@ def test_bootstrap_model_averages_the_runs_replicate_by_replicate():
         assert torch.allclose(both[area]["skill"], skill)
 
 
+def test_bootstrap_without_daily_crps_leaves_the_crps_scores_out():
+    """Check the bootstrap of values that have no CRPS, such as maps of single draws.
+
+    A map of single random draws is scored with the point scores only. Its
+    saved daily values hold the errors but no CRPS, so its bootstrap must give
+    the point scores and leave out the CRPS and the skill.
+    """
+    period = toy_period(1979, 1983)
+    _, per_day, per_year = scored(noisy_prediction(period), period)
+
+    # Drop the daily CRPS values, as for a map of draws.
+    for area in ("domain", "land"):
+        del per_day[area]["crps"]
+        del per_day[area]["crps_climatology"]
+
+    boot = bootstrap_model([(per_day, per_year)], LAND, n_boot=50, seed=0)
+
+    for area in ("domain", "land"):
+        assert {"mae", "rmse", "bias_sdii", "bias_rx1day"} <= set(boot[area])
+        assert not {"crps", "crps_climatology", "skill"} & set(boot[area])
+
+
 def test_summarise_model_gives_mean_spread_and_interval():
     """Check the summary of three made-up runs against values worked out by hand."""
     # Three runs' scores. "wasserstein" has no bootstrap replicates.
