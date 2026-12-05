@@ -2,7 +2,7 @@
   "val": {
     "years": "1979 to 1980",
     "n_days": 730,
-    "git_commit": "f08dd745f3753cbd1e55735282fcb907068f49e9-dirty",
+    "git_commit": "3a134c8d5994f1e85d833f5636575a3905996338",
     "domain": {
       "mae": 2.0650119420345106,
       "rmse": 4.907810688018799,
@@ -106,7 +106,7 @@
   "test_hist": {
     "years": "1981 to 2000",
     "n_days": 7300,
-    "git_commit": "18a27683fb7e56c22f6c95df0434c253505bf351-dirty",
+    "git_commit": "3a134c8d5994f1e85d833f5636575a3905996338",
     "domain": {
       "mae": 2.0672865374924694,
       "rmse": 5.181212425231934,

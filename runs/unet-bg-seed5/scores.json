@@ -2,7 +2,7 @@
   "val": {
     "years": "1979 to 1980",
     "n_days": 730,
-    "git_commit": "f08dd745f3753cbd1e55735282fcb907068f49e9-dirty",
+    "git_commit": "3a134c8d5994f1e85d833f5636575a3905996338",
     "domain": {
       "mae": 1.963740205009506,
       "rmse": 4.870978832244873,

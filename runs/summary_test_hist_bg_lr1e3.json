@@ -5,7 +5,7 @@
   "n_boot": 10000,
   "bootstrap_seed": 0,
   "interval": "95%, percentiles of a bootstrap that resamples whole years",
-  "git_commit": "0bb3d51187cddbe1b40ec975e8e81762c63af766",
+  "git_commit": "3a134c8d5994f1e85d833f5636575a3905996338",
   "baseline": "climatology",
   "models": {
     "climatology": {
@@ -14,7 +14,7 @@
         "climatology"
       ],
       "scored_at_commits": [
-        "18a27683fb7e56c22f6c95df0434c253505bf351-dirty"
+        "3a134c8d5994f1e85d833f5636575a3905996338"
       ],
       "summary": {
         "domain": {
@@ -414,8 +414,8 @@
         "unet-bg-lr3e4-seed9"
       ],
       "scored_at_commits": [
-        "18a27683fb7e56c22f6c95df0434c253505bf351",
-        "18a27683fb7e56c22f6c95df0434c253505bf351-dirty"
+        "3a134c8d5994f1e85d833f5636575a3905996338",
+        "18a27683fb7e56c22f6c95df0434c253505bf351"
       ],
       "summary": {
         "domain": {

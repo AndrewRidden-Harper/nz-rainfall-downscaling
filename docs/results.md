@@ -612,7 +612,7 @@ uv run python scripts/figures.py --period test_hist --suffix five \
 
 Training on the graphics card is not exactly repeatable, so a new set of runs will give slightly different numbers. Each run's settings, training curve and scores are in `runs/<name>/`, and `runs/summary_test_hist.json` holds every number in the tables together with each run's own score.
 
-Each set of scores records the Git commit of the code that made it. For the Bernoulli-gamma U-Net's runs, and for climatology's scores on the test years, that record ends in `-dirty`, which means that some tracked file differed from the commit. The files that differed were other runs' score files, written minutes earlier in the same loop; no code differed. The commits that added those scores show it: each holds score files only. The function that makes this record was changed on 5 December 2026 so that files under `runs/` no longer count, and later records are not affected.
+Each set of scores records the Git commit of the code that made it. Thirty of these records, for the Bernoulli-gamma U-Net's runs and for climatology on the test years, first ended in `-dirty` because other runs' score files from the same loop were not yet committed, so their scoring was rerun on 5 December 2026 at commit `3a134c8`, with settings and saved networks unchanged, and it reproduced every saved score exactly (the largest relative difference was 0).
 
 ## The first DeepESD runs, with patience 5
 

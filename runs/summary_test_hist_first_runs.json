@@ -5,7 +5,7 @@
   "n_boot": 10000,
   "bootstrap_seed": 0,
   "interval": "95%, percentiles of a bootstrap that resamples whole years",
-  "git_commit": "315cce4c4a492854ed9701a0e1104256ddda19e5",
+  "git_commit": "3a134c8d5994f1e85d833f5636575a3905996338",
   "baseline": "climatology",
   "models": {
     "climatology": {
@@ -14,7 +14,7 @@
         "climatology"
       ],
       "scored_at_commits": [
-        "343b616adba507d86a4ac2c726b01e4e425307db"
+        "3a134c8d5994f1e85d833f5636575a3905996338"
       ],
       "summary": {
         "domain": {
@@ -180,6 +180,36 @@
               0.0,
               0.0
             ]
+          },
+          "wet_prob": {
+            "runs": [
+              0.3683370295668208
+            ],
+            "mean": 0.3683370295668208,
+            "sd": null,
+            "min": 0.3683370295668208,
+            "max": 0.3683370295668208,
+            "ci": null
+          },
+          "wet_freq": {
+            "runs": [
+              0.3529972776648116
+            ],
+            "mean": 0.3529972776648116,
+            "sd": null,
+            "min": 0.3529972776648116,
+            "max": 0.3529972776648116,
+            "ci": null
+          },
+          "abs_bias_wet_prob": {
+            "runs": [
+              0.0166112528092728
+            ],
+            "mean": 0.0166112528092728,
+            "sd": null,
+            "min": 0.0166112528092728,
+            "max": 0.0166112528092728,
+            "ci": null
           }
         },
         "land": {
@@ -335,6 +365,36 @@
               0.0,
               0.0
             ]
+          },
+          "wet_prob": {
+            "runs": [
+              0.4437440928380764
+            ],
+            "mean": 0.4437440928380764,
+            "sd": null,
+            "min": 0.4437440928380764,
+            "max": 0.4437440928380764,
+            "ci": null
+          },
+          "wet_freq": {
+            "runs": [
+              0.42974581322181615
+            ],
+            "mean": 0.42974581322181615,
+            "sd": null,
+            "min": 0.42974581322181615,
+            "max": 0.42974581322181615,
+            "ci": null
+          },
+          "abs_bias_wet_prob": {
+            "runs": [
+              0.017654523972224674
+            ],
+            "mean": 0.017654523972224674,
+            "sd": null,
+            "min": 0.017654523972224674,
+            "max": 0.017654523972224674,
+            "ci": null
           }
         }
       }
