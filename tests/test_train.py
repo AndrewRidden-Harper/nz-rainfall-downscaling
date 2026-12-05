@@ -24,6 +24,7 @@ from nzrain.train import (
     batch_loss,
     evaluate_loss,
     train,
+    usual_settings,
 )
 
 
@@ -389,3 +390,15 @@ def test_every_network_has_its_usual_settings():
 
     # Settings built without a patience get the same value.
     assert TrainConfig(model="unet", kind="mse", lr=1e-3).patience == 15
+
+
+def test_usual_settings_depend_on_the_kind_of_output():
+    """Check the settings the command line falls back on, by network and kind.
+
+    The U-Net that predicts a Bernoulli-gamma distribution has settings of its
+    own, chosen in its own comparison (docs/unet_bg_sweep.md). The networks
+    trained with squared error keep theirs.
+    """
+    assert usual_settings("deepesd", "mse") == {"lr": 3e-4, "patience": 15, "max_epochs": 300}
+    assert usual_settings("unet", "mse") == {"lr": 1e-3, "patience": 15, "max_epochs": 300}
+    assert usual_settings("unet", "bg") == {"lr": 3e-3, "patience": 30, "max_epochs": 600}

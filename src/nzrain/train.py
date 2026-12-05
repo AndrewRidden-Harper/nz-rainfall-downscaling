@@ -51,6 +51,13 @@ DEFAULT_LR = {"deepesd": 3e-4, "unet": 1e-3}
 # too soon; they are kept, and are reproduced with `--patience 5`.
 DEFAULT_PATIENCE = {"deepesd": 15, "unet": 15}
 
+# The settings of a network that predicts a Bernoulli-gamma distribution (kind
+# "bg"), where they differ from those of the same network trained with squared
+# error. They were chosen on the early-stopping years in a comparison of their
+# own (docs/unet_bg_sweep.md). The limit on epochs is the one that comparison
+# was run with: at this learning rate some runs train for about 150 epochs.
+BG_SETTINGS = {"unet": {"lr": 3e-3, "patience": 30, "max_epochs": 600}}
+
 
 @dataclass
 class TrainConfig:
@@ -436,6 +443,47 @@ def train(
     return TrainResult(best_state=best_state, history=history)
 
 
+def usual_settings(model: str, kind: str) -> dict:
+    """Give the settings a network is trained with unless others are asked for.
+
+    Parameters
+    ----------
+    model : str
+        The network: ``"deepesd"`` or ``"unet"``.
+    kind : str
+        What it outputs: ``"mse"`` (one map, trained with squared error) or
+        ``"bg"`` (a Bernoulli-gamma distribution, trained with its negative
+        log-likelihood).
+
+    Returns
+    -------
+    dict
+        ``lr`` (the learning rate), ``patience`` (early stopping's patience,
+        in epochs) and ``max_epochs`` (the limit on epochs). Each was chosen
+        on the early-stopping years; the comments on `DEFAULT_LR`,
+        `DEFAULT_PATIENCE` and `BG_SETTINGS` say where.
+
+    Examples
+    --------
+    >>> usual_settings("unet", "mse")
+    {'lr': 0.001, 'patience': 15, 'max_epochs': 300}
+    >>> usual_settings("unet", "bg")
+    {'lr': 0.003, 'patience': 30, 'max_epochs': 600}
+    """
+    # The network's settings when it is trained with squared error.
+    settings = {
+        "lr": DEFAULT_LR[model],
+        "patience": DEFAULT_PATIENCE[model],
+        "max_epochs": TrainConfig.max_epochs,
+    }
+
+    # A distribution network's own settings replace them where it has any.
+    if kind == "bg":
+        settings.update(BG_SETTINGS.get(model, {}))
+
+    return settings
+
+
 def main() -> None:
     """Train one network on the benchmark data, as asked on the command line.
 
@@ -452,14 +500,13 @@ def main() -> None:
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--lr", type=float, default=None, help="default: the model's usual value")
 
-    # The two limits on how long training runs. The first default is read from
-    # `TrainConfig`, so that the number is written down in one place only. The
-    # second depends on the network, so it is looked up further down.
+    # The two limits on how long training runs. Both depend on the network and
+    # on what it outputs, so their usual values are looked up further down.
     parser.add_argument(
         "--max-epochs",
         type=int,
-        default=TrainConfig.max_epochs,
-        help="the most passes through the fitting days",
+        default=None,
+        help="the most passes through the fitting days (default: the model's usual value)",
     )
     parser.add_argument(
         "--patience",
@@ -489,15 +536,18 @@ def main() -> None:
     # Build the network with its random starting weights.
     model = build_model(args.model, args.kind)
 
-    # The settings of this run. The learning rate and the patience are the ones
-    # given on the command line, or else the network's usual ones.
-    lr = args.lr if args.lr is not None else DEFAULT_LR[args.model]
-    patience = args.patience if args.patience is not None else DEFAULT_PATIENCE[args.model]
+    # The settings of this run. The learning rate, the patience and the limit
+    # on epochs are the ones given on the command line, or else the usual ones
+    # for this network and this kind of output.
+    usual = usual_settings(args.model, args.kind)
+    lr = args.lr if args.lr is not None else usual["lr"]
+    patience = args.patience if args.patience is not None else usual["patience"]
+    max_epochs = args.max_epochs if args.max_epochs is not None else usual["max_epochs"]
     cfg = TrainConfig(
         model=args.model,
         kind=args.kind,
         lr=lr,
-        max_epochs=args.max_epochs,
+        max_epochs=max_epochs,
         patience=patience,
         seed=args.seed,
         device=args.device,
