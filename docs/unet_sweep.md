@@ -205,3 +205,19 @@ Each cell gives a run's lowest early-stopping loss, and in brackets the epochs r
 - Device: NVIDIA GeForce RTX 5080; PyTorch 2.15.0+cu132
 - Peak card memory of one run: U-Net 2.85 GB, DeepESD 0.68 GB
 - Code at commit `684fb35bc96e9bee7fe8eac88a6f92d5b5ef8d6e`, `3e23f228a7e15e60df31e6e0b033ca3e8b4a71fb`
+
+## Settings chosen
+
+This section is written by hand; `scripts/settings_sweep.py report` keeps it when it writes the tables above again.
+
+**U-Net with squared error: learning rate 1e-3, patience 15, 10 runs (seeds 0 to 9), limit 300 epochs.**
+
+- The rule was set before the comparison was run: take the setting with the lowest mean loss over the seeds; if two settings are within the spread between seeds, take the one further from any setting at which runs failed.
+- The lowest mean is at learning rate 1e-3: 25.05 with patience 15 and 25.05 with patience 30 (25.053 and 25.052 before rounding). Patience 15 is the shorter: its runs took 36 to 53 epochs, against 50 to 71.
+- No run failed at any setting, so the second part of the rule did not apply.
+- 3e-4 with patience 15 (25.17) is within the spread between seeds of the setting chosen (standard deviation 0.14). The two are not told apart by this comparison.
+- The longest run at the chosen setting took 53 epochs, far below the limit of 300.
+
+**DeepESD is not changed.** Its 10 runs with patience 5 were scored on the test years before this comparison was made, and the test years are scored once per final model. The tables above show what patience 5 cost those runs on the early-stopping years: a mean lowest loss of 29.12, against 27.46 in new runs with patience 15 and 27.17 with patience 30. `docs/results.md` says what this means when the two networks are compared.
+
+**The choice and the loss are not independent.** The settings were chosen for giving the lowest loss on 1979 to 1980, so the loss of the chosen setting on those years flatters it a little. The test years played no part.
