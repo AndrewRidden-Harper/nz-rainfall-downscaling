@@ -560,9 +560,11 @@ def figure_score_maps(
 
 
 def check_distribution_run(run_dir: Path, period: str) -> None:
-    """Stop if a run's distribution is asked for on a test period it was not scored on.
+    """Stop if a run's distribution cannot be drawn, or may not be, for a period.
 
-    The distribution figure runs the network on one day of the period. For a
+    It cannot be drawn for a network that predicts one value per cell. And it
+    may not be drawn for a test period the run was not scored on, because
+    the distribution figure runs the network on one day of the period. For a
     test period that is a look at the test years, so it is allowed only for a
     run that has already been scored on that period, which takes the
     deliberate ``--final`` of ``scripts/evaluate.py``. The early-stopping
@@ -578,10 +580,15 @@ def check_distribution_run(run_dir: Path, period: str) -> None:
     Raises
     ------
     SystemExit
-        If the period is a test period and the run's scores file has no entry
-        for it.
+        If the run is not of kind ``bg``, or if the period is a test period
+        and the run's scores file has no entry for it.
     """
-    # The early-stopping years are open to every run.
+    # The run's settings: it must be a network that predicts a distribution.
+    config = json.loads((run_dir / "config.json").read_text())
+    if config["kind"] != "bg":
+        raise SystemExit(f"{run_dir.name} does not predict a distribution.")
+
+    # The early-stopping years are open to every such run.
     if period == "val":
         return
 
@@ -622,8 +629,9 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    # A run's distribution may be drawn for a test period only if the run was
-    # scored on it. Checked before anything is loaded.
+    # A run's distribution is drawn only for a network that predicts one, and
+    # for a test period only if the run was scored on it. Checked before
+    # anything is loaded.
     if args.distribution_run is not None:
         check_distribution_run(args.distribution_run, args.period)
 
@@ -698,10 +706,9 @@ def main() -> None:
     # ---------------------------------------- the day's predicted distribution
 
     if args.distribution_run is not None:
-        # The run's settings: it must be a network that predicts a distribution.
+        # The run's settings. `check_distribution_run` has already made sure
+        # that it is a network that predicts a distribution.
         config = json.loads((args.distribution_run / "config.json").read_text())
-        if config["kind"] != "bg":
-            raise SystemExit(f"{args.distribution_run.name} does not predict a distribution.")
 
         # Build the network and fill it with the saved weights of its best
         # epoch. One day is quick to predict on the processor.
