@@ -396,12 +396,15 @@ def test_usual_settings_depend_on_the_kind_of_output():
     """Check the settings the command line falls back on, by network and kind.
 
     The U-Net that predicts a Bernoulli-gamma distribution has a learning rate
-    of its own, chosen in its own comparison (docs/unet_bg_sweep.md). The
-    networks trained with squared error keep theirs.
+    of its own, chosen in its own comparison (docs/unet_bg_sweep.md). DeepESD
+    with that output has a learning rate and a patience of its own
+    (docs/deepesd_bg_sweep.md). The networks trained with squared error keep
+    theirs.
     """
     assert usual_settings("deepesd", "mse") == {"lr": 3e-4, "patience": 15, "max_epochs": 300}
     assert usual_settings("unet", "mse") == {"lr": 1e-3, "patience": 15, "max_epochs": 300}
     assert usual_settings("unet", "bg") == {"lr": 3e-4, "patience": 15, "max_epochs": 300}
+    assert usual_settings("deepesd", "bg") == {"lr": 1e-4, "patience": 30, "max_epochs": 300}
 
 
 def test_deepesd_memorises_eight_days_with_the_distribution_loss():
