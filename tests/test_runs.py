@@ -6,6 +6,8 @@ import json
 import pytest
 import torch
 
+from nzrain.losses import bg_mean
+from nzrain.models import build_model, predict_rain
 from nzrain.runs import run_name, save_run, save_scores, settings_that_differ
 from nzrain.train import TrainConfig
 
@@ -152,3 +154,48 @@ def test_settings_that_differ_from_a_saved_run(tmp_path):
     # A different patience and learning rate are both named, in alphabetical order.
     changed = TrainConfig(model="deepesd", kind="mse", lr=1e-3, patience=15, seed=0)
     assert settings_that_differ(tmp_path, changed) == ["lr", "patience"]
+
+
+def test_a_distribution_run_is_saved_and_read_back(tmp_path):
+    """Check that a Bernoulli-gamma run's record and weights survive being saved.
+
+    The run's folder is named after the network and its kind of output, its
+    settings file says ``"bg"``, and the saved weights, loaded into a newly
+    built network of that kind, give the same predictions as before.
+    """
+    # The folder's name says which network and which kind of output.
+    run_dir = tmp_path / run_name("unet", "bg", 0)
+    assert run_dir.name == "unet-bg-seed0"
+
+    # A network with three outputs, and settings that say so.
+    torch.manual_seed(0)
+    model = build_model("unet", "bg")
+    cfg = TrainConfig(model="unet", kind="bg", lr=1e-3, device="cpu")
+
+    # Save the record and the weights as `nzrain.train.main` does.
+    history = [{"epoch": 1, "fit_loss": 1.5, "val_loss": 1.25, "seconds": 2.0}]
+    save_run(run_dir, cfg, history, None)
+    (run_dir / "checkpoints").mkdir()
+    torch.save(model.state_dict(), run_dir / "checkpoints" / "best.pt")
+
+    # The settings file names the kind, which is what the scoring script reads
+    # to know how many outputs to build and what they mean.
+    config = json.loads((run_dir / "config.json").read_text())
+    assert (config["model"], config["kind"]) == ("unet", "bg")
+
+    # A new network built from the record, with the saved weights loaded.
+    restored = build_model(config["model"], config["kind"])
+    restored.load_state_dict(torch.load(run_dir / "checkpoints" / "best.pt"))
+
+    # Two days of inputs and a terrain.
+    x = torch.randn(2, 15, 16, 16)
+    terrain = torch.randn(1, 128, 128)
+    terrain64 = torch.nn.functional.avg_pool2d(terrain[None], kernel_size=2)[0]
+
+    # Same predicted rainfall, and it is the mean of the predicted distributions.
+    before = predict_rain(model, "bg", x, terrain, terrain64)
+    after = predict_rain(restored, "bg", x, terrain, terrain64)
+    assert torch.equal(before, after)
+    with torch.no_grad():
+        params = restored.eval()(x, terrain, terrain64)
+    assert torch.allclose(after, bg_mean(params))

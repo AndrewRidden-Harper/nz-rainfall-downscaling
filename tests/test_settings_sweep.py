@@ -10,6 +10,13 @@ import json
 from pathlib import Path
 from types import ModuleType
 
+import numpy as np
+import pytest
+import torch
+
+from nzrain.data import Period
+from nzrain.losses import bernoulli_gamma_nll
+
 # The script's file. It is not part of the installed package, so it is loaded
 # from its path.
 SCRIPT = Path(__file__).parents[1] / "scripts" / "settings_sweep.py"
@@ -129,9 +136,97 @@ def test_settings_table_gives_mean_spread_and_problem_runs():
     ]
     lines = script.settings_tables(made_up_results(runs))
 
-    # Learning rate, patience, runs, mean, SD, lowest, highest, epochs, minutes,
-    # dead runs, runs that reached the limit.
-    assert "| 1e-03 | 5 | 3 | 3.00 | 1.00 | 2.00 | 4.00 | 2 to 600 | 1.0 | 1 | 1 |" in lines
+    # Learning rate, patience, runs, mean, SD, lowest, highest, mean absolute
+    # error (not recorded for these runs), epochs, minutes, failed runs, dead
+    # runs, runs that reached the limit.
+    assert "| 1e-03 | 5 | 3 | 3.00 | 1.00 | 2.00 | 4.00 | – | 2 to 600 | 1.0 | 0 | 1 | 1 |" in lines
+
+
+def test_settings_table_counts_failed_runs_and_leaves_them_out():
+    """Check that a run whose loss stopped being finite is counted, not averaged.
+
+    Two runs finish at 2.0 and 4.0 and a third fails. The row must give the
+    mean of the two (3.00), say that there were three runs and that one failed,
+    and the failed run must have its own row in the list of every run.
+    """
+    script = load_script()
+    failed = {
+        "model": "unet",
+        "kind": "mse",
+        "lr": 1e-3,
+        "patience": 5,
+        "seed": 2,
+        "max_epochs": 600,
+        "failed": True,
+        "error": "The loss is not finite at epoch 3; try a lower lr",
+        "seconds": 12.0,
+    }
+    runs = [
+        made_up_run(0, 5, [5.0, 2.0], val_mae=2.0),
+        made_up_run(1, 5, [5.0, 4.0], val_mae=3.0),
+        failed,
+    ]
+    lines = script.settings_tables(made_up_results(runs))
+
+    # Mean 3.00 and SD 1.41 of the two finished runs; their mean absolute
+    # errors average 2.500; one failed run; none dead or at the limit.
+    row = "| 1e-03 | 5 | 3 | 3.00 | 1.41 | 2.00 | 4.00 | 2.500 | 2 | 1.0 | 1 | 0 | 0 |"
+    assert row in lines
+    assert any(
+        line.startswith("| 1e-03 | 5 | 2 | failed: The loss is not finite") for line in lines
+    )
+
+    # The table of longer runs cut off earlier also leaves the failed run out.
+    longer = [made_up_run(0, 30, [5.0, 2.0]), dict(failed, patience=30)]
+    replay = script.replay_table(made_up_results(longer))
+    assert any(line.startswith("| 1e-03 | 30 | 1 |") for line in replay)
+
+
+def test_distribution_network_gets_its_own_title_and_more_decimals():
+    """Check the tables of a network trained with the negative log-likelihood.
+
+    Its losses differ between settings only in the third and fourth decimal
+    places, so they are shown with four, and its headings say which U-Net it is.
+    """
+    script = load_script()
+    results = made_up_results([made_up_run(0, 30, [1.5, 1.23456]), made_up_run(1, 30, [1.5, 1.2])])
+    results["kind"] = "bg"
+    lines = script.settings_tables(results)
+
+    assert lines[0] == "## U-Net, Bernoulli-gamma: lowest early-stopping loss by setting"
+    assert any("| 1.2173 |" in line for line in lines)
+
+
+def test_monthly_distribution_reference_matches_the_loss_of_its_own_parameters():
+    """Check the weather-blind distribution against parameters worked out by hand.
+
+    One cell and one calendar month. The fitting days hold 0, 0, 3 and 5 mm: half
+    of them are wet, and the amounts above 1 mm are 2 and 4, with mean 3 and
+    variance 1. The gamma with that mean and variance has shape 9 and scale 1/3.
+    The reference must equal the loss of those three parameters on the
+    early-stopping days.
+    """
+    script = load_script()
+
+    def period(rain: list[float]) -> Period:
+        """Wrap a list of daily rainfall at one cell, all in January."""
+        n = len(rain)
+        return Period(
+            x=torch.zeros(n, 1, 1, 1),
+            y=torch.tensor(rain).view(n, 1, 1),
+            time=np.arange(n),
+            years=np.full(n, 2000),
+            months=np.ones(n, dtype=int),
+            nan_days=np.zeros(n, dtype=bool),
+        )
+
+    fit, val = period([0.0, 0.0, 3.0, 5.0]), period([0.0, 2.5, 6.0])
+
+    # The same three parameters for each of the three early-stopping days.
+    params = torch.tensor([0.5, 9.0, 1 / 3]).view(1, 3, 1, 1).expand(3, 3, 1, 1)
+    expected = bernoulli_gamma_nll(params, val.y).item()
+
+    assert script.monthly_bg_nll(fit, val) == pytest.approx(expected, rel=1e-5)
 
 
 def test_replay_table_cuts_long_runs_off_where_a_short_patience_would():

@@ -7,6 +7,8 @@ stopping hand back the best weights, and do the processor and the graphics card
 agree?
 """
 
+import math
+
 import numpy as np
 import pytest
 import torch
@@ -140,6 +142,93 @@ def test_unet_memorises_eight_days():
 
     assert best < 0.1 * first
     assert best < 0.5 * y.var().item()
+
+
+def test_unet_memorises_eight_days_with_the_distribution_loss():
+    """Check that the U-Net with three outputs can learn 8 days by heart.
+
+    Here the network predicts a Bernoulli-gamma distribution at every cell and
+    is trained with the negative log-likelihood. As in the tests above, the
+    point is the wiring: the loss, its gradients and the update must reach
+    every part of the network, including the three output channels and the
+    steps that turn them into valid parameters. Two things are asked for:
+
+    - the loss on the 8 days falls to less than half of where it started;
+    - the loss is a finite number at every step. A logarithm of zero or a
+      division by zero anywhere in the loss would show up as "inf" or "nan".
+    """
+    torch.manual_seed(0)
+
+    # 8 days of random inputs and a random terrain, with its averaged copy.
+    x = torch.randn(8, 15, 16, 16)
+    terrain = torch.randn(1, 128, 128)
+    terrain64 = F.avg_pool2d(terrain[None], kernel_size=2)[0]
+
+    # Smooth "rainfall" between 0 and 10 mm, as in the test above. A few
+    # percent of the cells are at or under 1 mm, so both the dry and the wet
+    # branch of the loss are used.
+    small = torch.rand(8, 1, 4, 4) * 10
+    y = F.interpolate(small, size=(128, 128), mode="bilinear", align_corners=False)[:, 0]
+    assert 0 < (y <= 1.0).float().mean() < 0.5
+    days = make_period(x, y)
+
+    # One batch of 8 days per epoch, so 60 epochs are 60 update steps, with
+    # early stopping switched off by a patience as long as the run.
+    model = UNet(n_out=3)
+    cfg = TrainConfig(
+        model="unet",
+        kind="bg",
+        lr=1e-3,
+        batch_size=8,
+        max_epochs=60,
+        patience=60,
+        device="cpu",
+    )
+    result = train(cfg, model, days, days, terrain, terrain64)
+
+    # Every recorded loss is a finite number.
+    losses = [row[key] for row in result.history for key in ("fit_loss", "val_loss")]
+    assert all(math.isfinite(loss) for loss in losses)
+
+    # The loss before any update is positive here (the untrained distributions
+    # fit badly), and the lowest loss reached is less than half of it.
+    first = result.history[0]["fit_loss"]
+    best = min(row["val_loss"] for row in result.history)
+    assert first > 0
+    assert best < 0.5 * first
+
+    # The network that comes back holds the best epoch's weights: its loss on
+    # the 8 days, measured afresh, is that lowest loss.
+    again = evaluate_loss(model, "bg", days, terrain, terrain64)
+    assert again == pytest.approx(best, rel=1e-5)
+
+
+def test_evaluate_loss_weights_a_short_last_block():
+    """Check the loss over a period against the loss of all its days at once.
+
+    `evaluate_loss` goes through the days a block at a time. With 5 days in
+    blocks of 2, the last block has one day and must count for half as much as
+    the others. The result must equal the loss computed on the 5 days together,
+    for the distribution loss as well as for the squared error.
+    """
+    torch.manual_seed(0)
+
+    # 5 days, a terrain, and rainfall with dry and wet cells.
+    x = torch.randn(5, 15, 16, 16)
+    terrain = torch.randn(1, 128, 128)
+    terrain64 = F.avg_pool2d(terrain[None], kernel_size=2)[0]
+    y = torch.rand(5, 128, 128) * 4
+    days = make_period(x, y)
+
+    for kind, n_out in (("mse", 1), ("bg", 3)):
+        model = UNet(n_out=n_out)
+
+        # All 5 days in one go, without gradients.
+        with torch.no_grad():
+            together = batch_loss(kind, model(x, terrain, terrain64), y).item()
+
+        in_blocks = evaluate_loss(model, kind, days, terrain, terrain64, batch_size=2)
+        assert in_blocks == pytest.approx(together, rel=1e-5)
 
 
 def test_early_stopping_restores_best():

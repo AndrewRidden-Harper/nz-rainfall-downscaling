@@ -31,6 +31,14 @@ Usage, for the tables in ``docs/unet_sweep.md``:
         --results runs/sweeps/unet.json runs/sweeps/deepesd.json \
         --final-runs runs/deepesd-mse-seed*
 
+Usage, for the tables in ``docs/unet_bg_sweep.md`` (the U-Net that predicts a
+Bernoulli-gamma distribution; its loss is the negative log-likelihood):
+    uv run python scripts/settings_sweep.py run --model unet --kind bg \
+        --lrs 3e-4 1e-3 3e-3 --patience 30 --seeds 0 1 2 3 4 \
+        --save runs/sweeps/unet_bg.json
+    uv run python scripts/settings_sweep.py report \
+        --results runs/sweeps/unet_bg.json --out docs/unet_bg_sweep.md
+
 To train several runs at once, start the ``run`` step more than once with the
 same ``--save`` file and a different part of the list each time (for example
 one learning rate each), adding ``--shared`` so that the record says the runs'
@@ -44,12 +52,14 @@ import json
 import statistics
 import time
 from pathlib import Path
+from typing import Literal
 
 import torch
 
 from nzrain.climatology import fit_climatology
 from nzrain.data import Period, load_static, load_training_split
 from nzrain.evaluate import predict_period
+from nzrain.losses import WET_THRESHOLD, bernoulli_gamma_nll
 from nzrain.models import build_model
 from nzrain.runs import git_commit
 from nzrain.train import DEFAULT_LR, TrainConfig, train
@@ -69,6 +79,46 @@ REPLAY_AT = (5, 15)
 
 # Plain names for the networks, for headings.
 MODEL_NAMES = {"deepesd": "DeepESD", "unet": "U-Net"}
+
+# How many decimal places each kind of loss needs. The negative log-likelihood
+# differs between settings only in its third and fourth decimal places.
+LOSS_DIGITS = {"mse": 2, "bg": 4}
+
+# What the loss is, for each kind of output, as a sentence for the document.
+LOSS_SENTENCE = {
+    "mse": "Every loss is the mean squared error on the early-stopping years, 1979 to 1980, "
+    "in mm², computed on the network's raw outputs.",
+    "bg": "Every loss is the mean negative log-likelihood of the rainfall of the early-stopping "
+    "years, 1979 to 1980, under the predicted Bernoulli-gamma distributions, averaged over "
+    "days and cells. It has no simple unit, and lower is better.",
+}
+
+
+def network_title(results: dict) -> str:
+    """Name a results file's network for a heading.
+
+    Parameters
+    ----------
+    results : dict
+        A results file's content. ``model`` holds the network's name and
+        ``kind`` what it outputs; files written before the second kind existed
+        have no ``kind`` and are of kind ``"mse"``.
+
+    Returns
+    -------
+    str
+        The network's plain name, with its kind of output if that is a
+        distribution.
+
+    Examples
+    --------
+    >>> network_title({"model": "unet"})
+    'U-Net'
+    >>> network_title({"model": "unet", "kind": "bg"})
+    'U-Net, Bernoulli-gamma'
+    """
+    name = MODEL_NAMES[results["model"]]
+    return f"{name}, Bernoulli-gamma" if results.get("kind", "mse") == "bg" else name
 
 
 def replay_patience(val_losses: list[float], patience: int) -> dict:
@@ -129,6 +179,7 @@ def replay_patience(val_losses: list[float], patience: int) -> dict:
 
 def train_once(
     model_name: str,
+    kind: Literal["mse", "bg"],
     lr: float,
     patience: int,
     seed: int,
@@ -145,6 +196,10 @@ def train_once(
     ----------
     model_name : str
         The network: ``"deepesd"`` or ``"unet"``.
+    kind : {"mse", "bg"}
+        What the network outputs and which loss trains it: one map with mean
+        squared error, or a Bernoulli-gamma distribution with its negative
+        log-likelihood.
     lr : float
         The learning rate.
     patience : int
@@ -167,21 +222,27 @@ def train_once(
     Returns
     -------
     dict
-        The settings (``model``, ``lr``, ``patience``, ``seed``,
+        The settings (``model``, ``kind``, ``lr``, ``patience``, ``seed``,
         ``max_epochs``); the outcome (``epochs`` run, ``best_epoch``,
-        ``best_val``: the lowest early-stopping loss in mm squared,
-        ``seconds`` for the whole run, ``peak_card_gb``); the check for a dead
-        network (``spread_between_days``, in mm); and the record of every epoch
-        (``val_losses``, ``fit_losses``, ``epoch_seconds``).
+        ``best_val``: the lowest early-stopping loss, ``seconds`` for the whole
+        run, ``peak_card_gb``); two checks on the best epoch's predictions for
+        the early-stopping years (``spread_between_days``, in mm, which is near
+        0 for a dead network, and ``val_mae``, their mean absolute error in
+        mm/day); and the record of every epoch (``val_losses``,
+        ``fit_losses``, ``epoch_seconds``).
+
+        If the loss stopped being a finite number, training cannot go on. The
+        run is then recorded with ``failed`` set to True and only its settings,
+        its time and the error's message.
     """
     # The seed fixes the network's random starting weights.
     torch.manual_seed(seed)
-    model = build_model(model_name)
+    model = build_model(model_name, kind)
 
     # The run's settings.
     cfg = TrainConfig(
         model=model_name,
-        kind="mse",
+        kind=kind,
         lr=lr,
         max_epochs=max_epochs,
         patience=patience,
@@ -194,9 +255,24 @@ def train_once(
     if on_card:
         torch.cuda.reset_peak_memory_stats()
 
-    # Train, timing the whole run.
+    # Train, timing the whole run. The training loop raises an error when the
+    # loss is no longer a finite number. For a comparison of settings that is a
+    # result to record, not a reason to stop: note the run as failed and go on.
     started = time.perf_counter()
-    history = train(cfg, model, fit, val, terrain, terrain64).history
+    try:
+        history = train(cfg, model, fit, val, terrain, terrain64).history
+    except RuntimeError as error:
+        return {
+            "model": model_name,
+            "kind": kind,
+            "lr": lr,
+            "patience": patience,
+            "seed": seed,
+            "max_epochs": max_epochs,
+            "failed": True,
+            "error": str(error),
+            "seconds": time.perf_counter() - started,
+        }
     seconds = time.perf_counter() - started
 
     # The epoch with the lowest loss on the early-stopping years.
@@ -213,11 +289,25 @@ def train_once(
     # epoch's weights in it, on the device. Predict every early-stopping day,
     # (T, H, W), and measure how much each cell's prediction varies from day to
     # day; then average that over the cells.
-    rain, _ = predict_period(model, "mse", val.to(device), terrain.to(device), terrain64.to(device))
+    # For a distribution network the predicted rainfall is the distribution's mean.
+    val_on_device = val.to(device)
+    rain, _ = predict_period(
+        model,
+        kind,
+        val_on_device,
+        terrain.to(device),
+        terrain64.to(device),
+    )
     spread = rain.std(dim=0).mean().item()
+
+    # The mean absolute error of those predictions, in mm/day. It puts runs
+    # trained with different losses on one scale.
+    val_mae = (rain - val_on_device.y).abs().mean().item()
 
     return {
         "model": model_name,
+        "kind": kind,
+        "failed": False,
         "lr": lr,
         "patience": patience,
         "seed": seed,
@@ -229,6 +319,7 @@ def train_once(
         # The card's peak memory in gigabytes (bytes divided by 1024 three times).
         "peak_card_gb": torch.cuda.max_memory_allocated() / 1024**3 if on_card else None,
         "spread_between_days": spread,
+        "val_mae": val_mae,
         "val_losses": val_losses,
         "fit_losses": [row["fit_loss"] for row in history],
         "epoch_seconds": [row["seconds"] for row in history],
@@ -251,16 +342,88 @@ def reference_losses(fit: Period, val: Period) -> dict:
         The mean squared error on the early-stopping years, in mm squared, of
         ``monthly_mean`` (climatology: the fitting years' mean map for the
         day's calendar month) and of ``all_days_mean`` (one map, the mean of
-        all fitting days).
+        all fitting days). Also ``monthly_mean_mae``, the mean absolute error
+        of the first in mm/day, and ``monthly_bg_nll``, the negative
+        log-likelihood of a fixed Bernoulli-gamma distribution for each cell
+        and calendar month (see `monthly_bg_nll`).
     """
     # Climatology's single-value prediction for each early-stopping day.
     clim = fit_climatology(fit.y, fit.months)
-    monthly = ((clim.mean(val.months) - val.y) ** 2).mean().item()
+    monthly_map = clim.mean(val.months)
+    monthly = ((monthly_map - val.y) ** 2).mean().item()
+    monthly_mae = (monthly_map - val.y).abs().mean().item()
 
     # One fixed map: the mean over every fitting day.
     all_days = ((fit.y.mean(dim=0) - val.y) ** 2).mean().item()
 
-    return {"monthly_mean": monthly, "all_days_mean": all_days}
+    return {
+        "monthly_mean": monthly,
+        "all_days_mean": all_days,
+        "monthly_mean_mae": monthly_mae,
+        "monthly_bg_nll": monthly_bg_nll(fit, val),
+    }
+
+
+def monthly_bg_nll(fit: Period, val: Period) -> float:
+    """Score a Bernoulli-gamma distribution that ignores the day's weather.
+
+    It is the distribution model's counterpart of climatology: for each cell
+    and calendar month, one fixed distribution fitted to the fitting years'
+    rainfall. A network that has learned something from the day's inputs must
+    reach a lower negative log-likelihood than this.
+
+    Parameters
+    ----------
+    fit : Period
+        The fitting years.
+    val : Period
+        The early-stopping years.
+
+    Returns
+    -------
+    float
+        The mean negative log-likelihood of the early-stopping years' rainfall
+        under those fixed distributions.
+
+    Notes
+    -----
+    The three parameters are fitted simply, by matching moments, and not by
+    maximising the likelihood. The wet-day probability is the share of the
+    month's days with more than 1 mm. With m and v the mean and variance of the
+    amount above 1 mm on those days, the gamma's shape is m² / v and its scale
+    is v / m, which give a gamma with that mean and variance. A maximum-
+    likelihood fit would score a little lower still.
+    """
+    # The parameter maps for each early-stopping day, filled in month by month:
+    # (T, 3, H, W).
+    params = torch.empty(len(val.y), 3, *val.y.shape[1:], device=val.y.device)
+
+    for month in range(1, 13):
+        # The fitting years' days of this calendar month: (D, H, W).
+        rain = fit.y[torch.from_numpy(fit.months == month).to(fit.y.device)]
+
+        # Wet days, and the amount above the threshold on them (0 on dry days).
+        wet = rain > WET_THRESHOLD
+        above = (rain - WET_THRESHOLD).clamp(min=0.0) * wet
+        n_wet = wet.sum(dim=0).clamp(min=1)
+
+        # The share of wet days at each cell, kept away from exactly 0 and 1.
+        p = wet.float().mean(dim=0).clamp(1e-4, 1 - 1e-4)
+
+        # Mean and variance of the amount above the threshold on wet days.
+        mean = above.sum(dim=0) / n_wet
+        var = ((above - mean) ** 2 * wet).sum(dim=0) / n_wet
+
+        # The gamma with that mean and variance, with floors so that a cell
+        # with too few wet days cannot give a zero or a division by zero.
+        mean, var = mean.clamp(min=1e-3), var.clamp(min=1e-6)
+        alpha, beta = mean**2 / var, var / mean
+
+        # Give every early-stopping day of this month these three maps.
+        days = torch.from_numpy(val.months == month).to(val.y.device)
+        params[days] = torch.stack([p, alpha, beta])
+
+    return bernoulli_gamma_nll(params, val.y).item()
 
 
 def saved_runs(path: Path) -> list[dict]:
@@ -331,8 +494,9 @@ def run_sweep(args: argparse.Namespace) -> None:
     Parameters
     ----------
     args : argparse.Namespace
-        The ``run`` step's options: ``model``, ``lrs``, ``patience``, ``seeds``,
-        ``max_epochs``, ``device``, ``shared``, ``data_dir`` and ``save``.
+        The ``run`` step's options: ``model``, ``kind``, ``lrs``, ``patience``,
+        ``seeds``, ``max_epochs``, ``device``, ``shared``, ``data_dir`` and
+        ``save``.
     """
     # Note the code's version now, before the long run, for the record.
     commit = git_commit()
@@ -345,6 +509,7 @@ def run_sweep(args: argparse.Namespace) -> None:
     on_card = torch.device(args.device).type == "cuda"
     facts = {
         "model": args.model,
+        "kind": args.kind,
         "references": reference_losses(fit, val),
         "torch_version": torch.__version__,
         "device_name": torch.cuda.get_device_name(0) if on_card else "processor",
@@ -363,6 +528,7 @@ def run_sweep(args: argparse.Namespace) -> None:
 
                 run = train_once(
                     args.model,
+                    args.kind,
                     lr,
                     patience,
                     seed,
@@ -463,14 +629,33 @@ def mean_and_sd(values: list[float]) -> tuple[float, float | None]:
     return statistics.fmean(values), sd
 
 
+def finished(results: dict) -> list[dict]:
+    """Give a results file's runs that trained to the end.
+
+    Parameters
+    ----------
+    results : dict
+        A results file's content.
+
+    Returns
+    -------
+    list of dict
+        The runs without the failed ones (those whose loss stopped being a
+        finite number). Runs recorded before failures were noted count as
+        finished.
+    """
+    return [r for r in results["runs"] if not r.get("failed", False)]
+
+
 def settings_tables(results: dict) -> list[str]:
     """Write one network's comparison as Markdown tables.
 
     Parameters
     ----------
     results : dict
-        A results file's content: the network's name under ``model``, the runs
-        under ``runs`` and the reference losses under ``references``.
+        A results file's content: the network's name under ``model``, its kind
+        of output under ``kind``, the runs under ``runs`` and the reference
+        losses under ``references``.
 
     Returns
     -------
@@ -479,7 +664,10 @@ def settings_tables(results: dict) -> list[str]:
         over the seeds), and every run on its own row.
     """
     runs = results["runs"]
-    name = MODEL_NAMES[results["model"]]
+    name = network_title(results)
+
+    # Decimal places for this kind of loss.
+    d = LOSS_DIGITS[results.get("kind", "mse")]
 
     # The settings that were run, in order.
     settings = sorted({(r["lr"], r["patience"]) for r in runs})
@@ -488,30 +676,49 @@ def settings_tables(results: dict) -> list[str]:
         f"## {name}: lowest early-stopping loss by setting",
         "",
         "Each row is one setting. The mean, the standard deviation (SD) and the range are",
-        "over that setting's runs, one per seed. A dead run is one whose predictions are",
-        "the same map every day. A run reached the limit if the epoch limit, and not early",
-        "stopping, ended it.",
+        "over that setting's runs, one per seed. MAE is the mean absolute error, in mm/day,",
+        "of the rainfall predicted by each run's best epoch for the early-stopping years",
+        "(mean over the runs; a dash for runs recorded before it was measured). A failed",
+        "run is one whose loss stopped being a finite number, and is left out of the other",
+        "columns. A dead run is one whose predictions are the same map every day. A run",
+        "reached the limit if the epoch limit, and not early stopping, ended it.",
         "",
-        "| Learning rate | Patience | Runs | Mean | SD between seeds | Lowest | Highest "
-        "| Epochs run | Minutes per run | Dead runs | Reached the limit |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        "| Learning rate | Patience | Runs | Mean | SD between seeds | Lowest | Highest | MAE "
+        "| Epochs run | Minutes per run | Failed runs | Dead runs | Reached the limit |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
 
     for lr, patience in settings:
-        # This setting's runs, and the lowest loss of each.
-        group = [r for r in runs if (r["lr"], r["patience"]) == (lr, patience)]
+        # This setting's runs: all of them, and those that trained to the end.
+        every = [r for r in runs if (r["lr"], r["patience"]) == (lr, patience)]
+        group = [r for r in every if not r.get("failed", False)]
+        failed = len(every) - len(group)
+
+        # A setting at which every run failed has nothing else to show.
+        if not group:
+            lines.append(
+                f"| {format_lr(lr)} | {patience} | {len(every)} | – | – | – | – | – | – | – "
+                f"| {failed} | – | – |"
+            )
+            continue
+
+        # The lowest loss of each run, and its mean absolute error where recorded.
         losses = [r["best_val"] for r in group]
         mean, sd = mean_and_sd(losses)
+        maes = [r["val_mae"] for r in group if "val_mae" in r]
+        mae = f"{statistics.fmean(maes):.3f}" if maes else "–"
 
         # How many give the same map every day, and how many ran out of epochs.
         dead = sum(r["spread_between_days"] < DEAD_SPREAD for r in group)
         at_limit = sum(r["epochs"] >= r["max_epochs"] for r in group)
 
         lines.append(
-            f"| {format_lr(lr)} | {patience} | {len(group)} | {mean:.2f} "
-            f"| {'–' if sd is None else f'{sd:.2f}'} | {min(losses):.2f} | {max(losses):.2f} "
+            f"| {format_lr(lr)} | {patience} | {len(every)} | {mean:.{d}f} "
+            f"| {'–' if sd is None else f'{sd:.{d}f}'} | {min(losses):.{d}f} "
+            f"| {max(losses):.{d}f} | {mae} "
             f"| {span([r['epochs'] for r in group])} "
-            f"| {span([r['seconds'] / 60 for r in group], digits=1)} | {dead} | {at_limit} |"
+            f"| {span([r['seconds'] / 60 for r in group], digits=1)} "
+            f"| {failed} | {dead} | {at_limit} |"
         )
 
     # Times mean less for runs that shared the card.
@@ -532,15 +739,24 @@ def settings_tables(results: dict) -> list[str]:
         "standard deviation over the early-stopping days, averaged over the cells. A spread",
         "of 0 would mean the same map every day.",
         "",
-        "| Learning rate | Patience | Seed | Lowest loss | Best epoch | Epochs run | Seconds "
-        "| Spread (mm) |",
-        "|---|---|---|---|---|---|---|---|",
+        "| Learning rate | Patience | Seed | Lowest loss | MAE | Best epoch | Epochs run "
+        "| Seconds | Spread (mm) |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
 
     for r in sorted(runs, key=lambda r: (r["lr"], r["patience"], r["seed"])):
+        if r.get("failed", False):
+            # A failed run: its settings, and what stopped it.
+            lines.append(
+                f"| {format_lr(r['lr'])} | {r['patience']} | {r['seed']} | failed: {r['error']} "
+                f"| – | – | – | {r['seconds']:.0f} | – |"
+            )
+            continue
+
+        mae = f"{r['val_mae']:.3f}" if "val_mae" in r else "–"
         lines.append(
-            f"| {format_lr(r['lr'])} | {r['patience']} | {r['seed']} | {r['best_val']:.2f} "
-            f"| {r['best_epoch']} | {r['epochs']} | {r['seconds']:.0f} "
+            f"| {format_lr(r['lr'])} | {r['patience']} | {r['seed']} | {r['best_val']:.{d}f} "
+            f"| {mae} | {r['best_epoch']} | {r['epochs']} | {r['seconds']:.0f} "
             f"| {r['spread_between_days']:.2f} |"
         )
 
@@ -563,11 +779,15 @@ def replay_table(results: dict) -> list[str]:
         the epochs run, as recorded and when cut off at each shorter patience
         in `REPLAY_AT`. Empty if no run has a long enough patience.
     """
-    runs = [r for r in results["runs"] if r["patience"] > min(REPLAY_AT)]
+    runs = [r for r in finished(results) if r["patience"] > min(REPLAY_AT)]
     if not runs:
         return []
 
-    name = MODEL_NAMES[results["model"]]
+    name = network_title(results)
+
+    # Decimal places for this kind of loss.
+    d = LOSS_DIGITS[results.get("kind", "mse")]
+
     lines = [
         f"## {name}: the longer runs, cut off at a shorter patience",
         "",
@@ -598,7 +818,7 @@ def replay_table(results: dict) -> list[str]:
                 cuts = [replay_patience(r["val_losses"], q) for r in group]
                 loss = statistics.fmean(c["best_val"] for c in cuts)
                 epochs = statistics.fmean(c["epochs"] for c in cuts)
-                cells.append(f"{loss:.2f} ({epochs:.0f})")
+                cells.append(f"{loss:.{d}f} ({epochs:.0f})")
             else:
                 # Not shorter than the patience the runs had.
                 cells.append("–")
@@ -609,7 +829,7 @@ def replay_table(results: dict) -> list[str]:
         lines.append(
             f"| {format_lr(lr)} | {patience} | {len(group)} | "
             + " | ".join(cells)
-            + f" | {loss:.2f} ({epochs:.0f}) |"
+            + f" | {loss:.{d}f} ({epochs:.0f}) |"
         )
 
     return lines
@@ -653,10 +873,10 @@ def final_runs_table(results: dict, final_runs: list[dict]) -> list[str]:
         and epochs beside those of the new runs from the same learning rate
         and seed, one column per patience; then a row of means.
     """
-    name = MODEL_NAMES[results["model"]]
+    name = network_title(results)
 
     # The patience values among the new runs, each of which gets a column.
-    patiences = sorted({r["patience"] for r in results["runs"]})
+    patiences = sorted({r["patience"] for r in finished(results)})
 
     lines = [
         f"## {name}: the final runs beside runs with a longer patience",
@@ -685,7 +905,7 @@ def final_runs_table(results: dict, final_runs: list[dict]) -> list[str]:
             # The new run from the same learning rate and seed with this patience.
             match = [
                 r
-                for r in results["runs"]
+                for r in finished(results)
                 if (r["lr"], r["seed"], r["patience"]) == (final["lr"], final["seed"], p)
             ]
             if match:
@@ -734,21 +954,39 @@ def sweep_report(all_results: list[dict], final_runs: list[dict]) -> str:
     first = all_results[0]
     max_epochs = span([r["max_epochs"] for results in all_results for r in results["runs"]])
 
+    # The kinds of output among the networks: one sentence about the loss for each.
+    kinds = sorted({results.get("kind", "mse") for results in all_results}, reverse=True)
+    refs = first["references"]
+
     lines = [
         "# Comparing training settings on the early-stopping years",
         "",
         "Each network was trained at several settings, from several random seeds, until",
         f"early stopping ended the run (limit {max_epochs} epochs). Two settings vary: the",
         "learning rate, and early stopping's patience (the number of epochs in a row without",
-        "a new lowest loss after which training ends). Every loss is the mean squared error",
-        "on the early-stopping years, 1979 to 1980, in mm², computed on the network's raw",
-        "outputs. The test years were not read. Produced by `scripts/settings_sweep.py`.",
+        "a new lowest loss after which training ends).",
+        *[LOSS_SENTENCE[kind] for kind in kinds],
+        "The test years were not read. Produced by `scripts/settings_sweep.py`.",
         "",
-        "For comparison, two predictions that ignore the day's weather, on the same years:",
+        "For comparison, predictions that ignore the day's weather, on the same years:",
         "",
-        "- the fitting years' mean map for the day's month: "
-        f"{first['references']['monthly_mean']:.2f}",
-        f"- one map, the mean of all fitting days: {first['references']['all_days_mean']:.2f}",
+    ]
+    if "mse" in kinds:
+        lines += [
+            "- the fitting years' mean map for the day's month: mean squared error "
+            f"{refs['monthly_mean']:.2f} mm²",
+            f"- one map, the mean of all fitting days: mean squared error "
+            f"{refs['all_days_mean']:.2f} mm²",
+        ]
+    if "bg" in kinds:
+        lines += [
+            "- the fitting years' mean map for the day's month: mean absolute error "
+            f"{refs['monthly_mean_mae']:.3f} mm/day",
+            "- one fixed Bernoulli-gamma distribution for each cell and calendar month, fitted "
+            "to the fitting years by matching moments: negative log-likelihood "
+            f"{refs['monthly_bg_nll']:.4f}",
+        ]
+    lines += [
         "",
         "The same seed does not give exactly the same run twice on the graphics card (see",
         "`docs/lr_sweep.md`). Two runs that share a seed and differ only in patience start",
@@ -776,9 +1014,9 @@ def sweep_report(all_results: list[dict], final_runs: list[dict]) -> str:
     # The machine and the code's version.
     commits = sorted({r["commit"] for results in all_results for r in results["runs"]})
     memory = [
-        f"{MODEL_NAMES[results['model']]} {max(r['peak_card_gb'] for r in results['runs']):.2f} GB"
+        f"{network_title(results)} {max(r['peak_card_gb'] for r in finished(results)):.2f} GB"
         for results in all_results
-        if results["runs"][0]["peak_card_gb"] is not None
+        if finished(results) and finished(results)[0]["peak_card_gb"] is not None
     ]
     lines += [
         "## The machine",
@@ -860,6 +1098,12 @@ def main() -> None:
     # The `run` step: train every combination and save the results.
     run = steps.add_parser("run", help="train every combination of settings")
     run.add_argument("--model", choices=sorted(DEFAULT_LR), required=True)
+    run.add_argument(
+        "--kind",
+        choices=["mse", "bg"],
+        default="mse",
+        help="what the network outputs: one map (mse) or a Bernoulli-gamma distribution (bg)",
+    )
     run.add_argument("--lrs", type=float, nargs="+", required=True, help="learning rates")
     run.add_argument("--patience", type=int, nargs="+", required=True, help="patience values")
     run.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
