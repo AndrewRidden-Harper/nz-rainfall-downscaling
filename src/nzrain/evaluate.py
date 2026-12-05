@@ -44,8 +44,12 @@ from nzrain.scores import area_mean, crps_ensemble_chunked, ensemble_spread, yea
 PERIODS = ("val", "test_hist", "test_future")
 
 # How many random draws per day and cell a distribution network's CRPS is
-# estimated from, and the seed of those draws.
-CRPS_DRAWS = 100
+# estimated from, and the seed of those draws. Both were fixed on the
+# early-stopping years, before any test year was scored (docs/crps_draws.md):
+# with 1,000 draws the estimate is too high by about 0.001 mm/day, a seventh
+# of what training the network again changes, and the choice of seed moves it
+# by less than 0.0001 mm/day.
+CRPS_DRAWS = 1000
 CRPS_DRAWS_SEED = 0
 
 # How many maps of single random draws ("realisations") are scored for a model

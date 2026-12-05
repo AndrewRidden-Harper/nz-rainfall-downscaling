@@ -86,7 +86,7 @@ The split is by whole years, not random days, because neighbouring days are corr
   - The Wasserstein distance is computed by sorting, which gives the same number as the benchmark's function (a test checks this) with much less memory: the benchmark's function needed 22 GB for a period of 20 years.
   - RALSD is reported for the whole domain only, because a power spectrum needs a full rectangle of cells.
 - **Scored once:** `scripts/evaluate.py` scores the early-stopping years by default and refuses a test period unless `--final` is given. The rule as it stands: a model's settings are fixed using the fitting and early-stopping years only, and the model is then scored on the test years once. If a setting is changed afterwards, for a reason found on the early-stopping years, the network trained again is a new final model: it is scored once, and both sets of scores are reported with the order in which things happened. This has happened once, for DeepESD's patience (see Training). No setting has been changed because of a test-year score.
-- **CRPS** for climatology and the distribution model, and the CRPS skill score of the model against climatology. CRPS of single-value predictions equals their mean absolute error, so all models share one scale. For the distribution model, CRPS is estimated from random draws, in chunks on the card.
+- **CRPS** for climatology and the distribution model, and the CRPS skill score of the model against climatology. CRPS of single-value predictions equals their mean absolute error, so all models share one scale. For the distribution model, CRPS is estimated from 1,000 random draws at every cell and day (seed 0), in chunks on the card. The number and the seed were fixed on the early-stopping years before the test years were scored (`docs/crps_draws.md`). The estimator is the one used for climatology's ensemble, which scores a finite set of draws slightly too high: by about 0.001 mm/day with 1,000 draws, measured for each run and saved with its scores.
 - Scores are computed against the true rainfall, including days under 1 mm.
 - All cells are used in training. Every headline score is reported twice: over the whole 128 × 128 domain (comparable with the benchmark, whose scores include the sea) and over land only (terrain above 0).
 - **Uncertainty from the test period:** a block bootstrap by year. The 20 test years are resampled with replacement (whole years, to keep the correlation between neighbouring days), and each score is recomputed for the resampled period, giving a confidence interval. Model comparisons are also bootstrapped as paired differences on the same resampled years. This is separate from, and reported alongside, the spread across repeat runs.
@@ -121,7 +121,7 @@ The 16 × 16 input grid spans 30° (−55.5 to −25.5 latitude, 157.5 to 187.5 
 
 ## Left to the builder
 
-Exact channel widths and convolution-block design within the parameter budget; the softplus floor values; the clipping threshold; the number of random draws for CRPS (enough that the estimate's noise is small next to differences between models); figure styling.
+Exact channel widths and convolution-block design within the parameter budget; the softplus floor values; the clipping threshold; the number of random draws for CRPS (enough that the estimate's noise is small next to differences between models: 1,000, see `docs/crps_draws.md`); figure styling.
 
 ## References
 
