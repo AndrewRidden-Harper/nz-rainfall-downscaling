@@ -24,7 +24,11 @@ paper's public evaluation scripts do. None of that code is used here.
 Usage::
 
     uv run python scripts/paper_form.py --runs runs/deepesd-mse-p15-seed? \
-        runs/unet-mse-seed? runs/deepesd-bg-seed? runs/unet-bg-lr3e4-seed?
+        runs/unet-mse-seed? runs/deepesd-bg-seed? runs/unet-bg-lr3e4-seed? \
+        --extra-runs runs/unet-bg-lr1e3-seed?
+
+Runs given after ``--extra-runs`` are scored and saved like the others and are
+left out of the printed table.
 """
 
 import argparse
@@ -40,6 +44,7 @@ from nzrain.benchmark import diagnostics, indices
 from nzrain.climatology import fit_climatology
 from nzrain.data import load_period, load_training_split
 from nzrain.evaluate import _as_dataset, _bias_map
+from nzrain.runs import git_commit
 
 # The five scores, in the order of the table's columns. The names are the
 # column names of the file of the paper's scores.
@@ -330,6 +335,13 @@ def main() -> None:
         "--runs", type=Path, nargs="+", required=True, help="run folders of the final models"
     )
     parser.add_argument(
+        "--extra-runs",
+        type=Path,
+        nargs="*",
+        default=[],
+        help="further run folders: scored and saved, and left out of the printed table",
+    )
+    parser.add_argument(
         "--paper",
         type=Path,
         default=Path("docs/paper_nz_scores.csv"),
@@ -369,7 +381,8 @@ def main() -> None:
     scores["ralsd"] = saved["domain"]["ralsd"]
     ours["climatology"] = {score: [scores[score]] for score in SCORES}
 
-    for run in args.runs:
+    # Every run is scored in the same way, whether or not its model is in the table.
+    for run in [*args.runs, *args.extra_runs]:
         # The predictions saved when the run was scored on the test years:
         # one value per day and cell, the mean of the distribution for a
         # network with the Bernoulli-gamma output.
@@ -396,13 +409,23 @@ def main() -> None:
         for score in SCORES:
             mean, sd = mean_sd(scores_by_run[score])
             summary[name][score] = {"mean": mean, "sd": sd, "runs": scores_by_run[score]}
-    args.save.write_text(
-        json.dumps({"models": summary, "paper_spread": paper_spread(paper)}, indent=1) + "\n"
-    )
+    # The models that the printed table leaves out, by name.
+    extra = sorted({model_name(run) for run in args.extra_runs})
+
+    # What is saved: the scores, which models the table leaves out, the
+    # paper's spread, and the version of the code that computed all this.
+    record = {
+        "git_commit": git_commit(),
+        "models": summary,
+        "not_in_table": extra,
+        "paper_spread": paper_spread(paper),
+    }
+    args.save.write_text(json.dumps(record, indent=1) + "\n")
 
     # The table for docs/results.md.
     print()
-    print(table(paper, ours))
+    shown = {name: scores for name, scores in ours.items() if name not in extra}
+    print(table(paper, shown))
     print(f"\nscores saved to {args.save}")
 
 
