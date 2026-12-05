@@ -33,6 +33,7 @@ import argparse
 import csv
 import json
 import re
+import statistics
 import time
 from pathlib import Path
 
@@ -127,7 +128,7 @@ def load_run(run: Path, period: str, outputs_dir: Path) -> tuple[dict, dict, dic
     return entry, per_day, per_year
 
 
-def load_draws(run: Path, period: str, outputs_dir: Path) -> tuple[dict, list] | None:
+def load_draws(run: Path, period: str, outputs_dir: Path) -> tuple[dict, list, dict] | None:
     """Read what was saved for a run's maps of single random draws, if anything.
 
     Parameters
@@ -146,6 +147,9 @@ def load_draws(run: Path, period: str, outputs_dir: Path) -> tuple[dict, list] |
         realisation is one draw for every day and cell of the period).
     pairs : list of (per_day, per_year)
         Each realisation's values for the bootstrap.
+    spread : dict
+        For each area, each score's standard deviation between the run's
+        realisations.
 
     ``None`` if the run's entry has no ``"draws"`` part: the model predicts a
     single value, so there is nothing to draw from.
@@ -161,7 +165,8 @@ def load_draws(run: Path, period: str, outputs_dir: Path) -> tuple[dict, list] |
     per_year = torch.load(folder / f"per_year_draws_{label}.pt", map_location="cpu")
 
     scores = {area: entry["draws"][area] for area in AREAS}
-    return scores, list(zip(per_day, per_year, strict=True))
+    spread = {area: entry["draws"]["sd_between_realisations"][area] for area in AREAS}
+    return scores, list(zip(per_day, per_year, strict=True)), spread
 
 
 def with_interval(entry: dict | None, decimals: int) -> str:
@@ -480,14 +485,29 @@ def main() -> None:
             # realisations: every realisation counts as one member of the mean.
             # Every run has the same number of them, so this is the mean over
             # the runs of each run's mean over its realisations.
-            pairs = [pair for _, run_pairs in drawn for pair in run_pairs]
+            pairs = [pair for _, run_pairs, _ in drawn for pair in run_pairs]
+
+            # How much one run's realisations differ from each other: each
+            # score's standard deviation between a run's realisations, then
+            # the mean over the runs. (RALSD has none over land.)
+            between_realisations = {
+                area: {
+                    score: statistics.fmean(spread[area][score] for _, _, spread in drawn)
+                    for score, value in drawn[0][2][area].items()
+                    if value is not None
+                }
+                for area in AREAS
+            }
             boots[f"{name}-draws"] = bootstrap_model(pairs, land, args.n_boot, args.seed)
 
             models[f"{name}-draws"] = {
                 "n_runs": len(runs),
                 "runs": [run.name for run in runs],
                 "realisations_per_run": len(drawn[0][1]),
-                "summary": summarise_model([scores for scores, _ in drawn], boots[f"{name}-draws"]),
+                "sd_between_realisations": between_realisations,
+                "summary": summarise_model(
+                    [scores for scores, _, _ in drawn], boots[f"{name}-draws"]
+                ),
             }
 
     # A comparison only means something if every run was scored on the same days.

@@ -13,7 +13,9 @@ early-stopping years (1979 to 1980):
 A network that predicts a Bernoulli-gamma distribution (kind ``"bg"``) has no
 such step: its prediction is the mean of each distribution, which cannot be
 negative. Its rows show that mean as the "raw output", so that its bias can be
-read beside the others'; nothing is set to 0 and nothing is added.
+read beside the others'; nothing is set to 0 and nothing is added. Such a
+distribution counts an amount of 1 mm or less as no rain, so its mean leaves
+that rain out. The script measures how much of the true mean it is.
 
 It prints the results as a table and writes them to ``docs/wet_bias_check.md``.
 Runs that differ only in their seed are grouped as one model, and each model's
@@ -34,7 +36,7 @@ from pathlib import Path
 import torch
 
 from nzrain.data import load_static, load_training_split
-from nzrain.losses import bg_mean
+from nzrain.losses import WET_THRESHOLD, bg_mean
 from nzrain.models import build_model
 from nzrain.runs import git_commit
 
@@ -91,7 +93,10 @@ def output_means(
         ``true_mean`` (mm/day), ``raw_mean``, ``negative_share`` (the fraction
         of outputs below 0), ``clipped_mean`` (the mean after negatives are set
         to 0), ``raw_bias`` and ``clipped_bias`` (each mean minus the true
-        mean) and ``added`` (``clipped_mean`` minus ``raw_mean``).
+        mean), ``added`` (``clipped_mean`` minus ``raw_mean``) and
+        ``true_mean_small``: the part of ``true_mean`` that fell in amounts of
+        1 mm or less (the mean over all days and cells of the rain that fell,
+        with amounts above 1 mm counted as 0).
 
     Examples
     --------
@@ -112,6 +117,11 @@ def output_means(
     # Replace negative outputs by 0, as `predict_rain` does, and average again.
     clipped_mean = raw.clamp(min=0).double().mean().item()
 
+    # The true rain that fell in small amounts: keep the values at or under
+    # the wet-day threshold, put 0 for the others, and average over everything.
+    small = torch.where(truth <= WET_THRESHOLD, truth, torch.zeros_like(truth))
+    true_mean_small = small.double().mean().item()
+
     return {
         "true_mean": true_mean,
         "raw_mean": raw_mean,
@@ -121,6 +131,7 @@ def output_means(
         "raw_bias": raw_mean - true_mean,
         "clipped_bias": clipped_mean - true_mean,
         "added": clipped_mean - raw_mean,
+        "true_mean_small": true_mean_small,
     }
 
 
@@ -161,7 +172,12 @@ def report(rows: list[dict], commit: str) -> str:
         "",
         "A run with `bg` in its name predicts a Bernoulli-gamma distribution at every cell.",
         'Its "raw output" here is the mean of each distribution, which cannot be negative,',
-        "so nothing is set to 0 and nothing is added.",
+        "so nothing is set to 0 and nothing is added. Such a distribution counts an amount",
+        "of 1 mm or less as no rain, so its mean leaves that rain out. Of the true mean,",
+        f"{rows[0]['true_mean_small']:.3f} mm/day falls in amounts of 1 mm or less: a `bg` run "
+        "whose distributions",
+        "were exactly right for larger amounts would still have a bias of that size, with a",
+        "minus sign.",
         "",
         "| Run | Raw mean | Raw bias | Share negative | Mean after setting to 0 | Bias after "
         "| Added by setting to 0 |",

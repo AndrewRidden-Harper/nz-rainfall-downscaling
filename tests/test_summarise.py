@@ -93,6 +93,12 @@ def test_summary_treats_maps_of_draws_as_one_more_model(tiny_data_dir, tmp_path,
     saved = json.loads((run / "scores.json").read_text())["val"]["draws"]["land"]
     assert land["bias_rx1day"]["mean"] == saved["bias_rx1day"]
 
+    # How much one run's maps of draws differ from each other is passed on:
+    # the mean over the runs (one run here) of each run's standard deviation.
+    spread = json.loads((run / "scores.json").read_text())["val"]["draws"]
+    spread = spread["sd_between_realisations"]["land"]
+    assert draws["sd_between_realisations"]["land"]["bias_rx1day"] == spread["bias_rx1day"]
+
     # The draws are compared with the baseline and with the models before them.
     assert "bias_rx1day" in summary["minus_baseline"]["unet-bg-draws"]["land"]
     between = summary["between_models"]

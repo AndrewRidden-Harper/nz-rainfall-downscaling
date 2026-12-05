@@ -44,8 +44,9 @@ def made_up_row(name: str, raw_mean: float) -> dict:
     Returns
     -------
     dict
-        The result, for a true mean of 3 mm/day, with a tenth of the outputs
-        negative and half a millimetre added by setting them to 0.
+        The result, for a true mean of 3 mm/day (0.25 of it in amounts of
+        1 mm or less), with a tenth of the outputs negative and half a
+        millimetre added by setting them to 0.
     """
     return {
         "name": name,
@@ -56,6 +57,7 @@ def made_up_row(name: str, raw_mean: float) -> dict:
         "raw_bias": raw_mean - 3.0,
         "clipped_bias": raw_mean + 0.5 - 3.0,
         "added": 0.5,
+        "true_mean_small": 0.25,
     }
 
 
@@ -113,3 +115,24 @@ def test_distribution_network_has_nothing_set_to_zero():
     assert result["negative_share"] == 0.0
     assert result["added"] == 0.0
     assert result["raw_bias"] == pytest.approx(0.6)
+
+
+def test_rain_in_small_amounts_is_measured_and_reported():
+    """Check the part of the true mean that falls in amounts of 1 mm or less.
+
+    A Bernoulli-gamma distribution counts such amounts as no rain, so its mean
+    cannot include them. The check measures how much rain that is, and the
+    document says so.
+    """
+    script = load_script()
+
+    # Four values of true rain: 0.5 and 1.0 mm count as small, 2 and 4.5 do
+    # not. Their mean is 2 mm, of which (0.5 + 1.0) / 4 = 0.375 is small.
+    truth = torch.tensor([[[0.5, 1.0, 2.0, 4.5]]])
+    result = script.output_means(torch.zeros(1, 1, 4), truth)
+    assert result["true_mean"] == pytest.approx(2.0)
+    assert result["true_mean_small"] == pytest.approx(0.375)
+
+    # The document gives the amount, from the first row.
+    text = script.report([made_up_row("net-bg-seed0", 2.9)], "abc")
+    assert "0.250 mm/day falls in amounts of 1 mm or less" in text
