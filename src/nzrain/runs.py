@@ -14,6 +14,7 @@ in a ``checkpoints`` folder that Git ignores, because they are too large.
 
 import csv
 import json
+import re
 import subprocess
 from dataclasses import asdict
 from pathlib import Path
@@ -27,6 +28,52 @@ import torch
 # the type checker, so the import below never happens at run time.
 if TYPE_CHECKING:
     from nzrain.train import TrainConfig
+
+
+def run_name(model: str, kind: str, seed: int, tag: str | None = None) -> str:
+    """Give a run's name, which is also the name of its folder under ``runs/``.
+
+    Parameters
+    ----------
+    model : str
+        The network's name, such as ``"deepesd"``.
+    kind : str
+        What the network outputs: ``"mse"`` or ``"bg"``.
+    seed : int
+        The run's random seed.
+    tag : str or None, default None
+        A short label for a set of runs whose settings differ from the
+        network's usual ones, such as ``"p15"`` for a patience of 15. It keeps
+        such runs apart from the usual ones, so that neither set overwrites the
+        other. Lower-case letters and digits only.
+
+    Returns
+    -------
+    str
+        ``<model>-<kind>-seed<seed>``, with the tag before the seed if there is one.
+
+    Raises
+    ------
+    ValueError
+        If the tag holds anything other than lower-case letters and digits.
+
+    Examples
+    --------
+    >>> run_name("deepesd", "mse", 0)
+    'deepesd-mse-seed0'
+    >>> run_name("deepesd", "mse", 3, tag="p15")
+    'deepesd-mse-p15-seed3'
+    """
+    # Without a tag: the usual name.
+    if tag is None:
+        return f"{model}-{kind}-seed{seed}"
+
+    # A tag becomes part of a folder's name and of the model's name in the
+    # tables, so it is kept to characters that are safe in both.
+    if not re.fullmatch(r"[a-z0-9]+", tag):
+        raise ValueError(f"A tag may hold only lower-case letters and digits, not {tag!r}.")
+
+    return f"{model}-{kind}-{tag}-seed{seed}"
 
 
 def git_commit() -> str:

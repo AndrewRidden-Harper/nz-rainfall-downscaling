@@ -11,14 +11,17 @@ early-stopping years (1979 to 1980):
 - the mean after negative outputs are set to 0.
 
 It prints the results as a table and writes them to ``docs/wet_bias_check.md``.
-Only the fitting years and the early-stopping years are read.
+Runs that differ only in their seed are grouped as one model, and each model's
+rows end with the mean over its runs. Only the fitting years and the
+early-stopping years are read.
 
 Usage:
-    uv run python scripts/wet_bias_check.py --runs runs/deepesd-mse-seed*
+    uv run python scripts/wet_bias_check.py --runs runs/deepesd-mse-seed* runs/unet-mse-seed*
 """
 
 import argparse
 import json
+import re
 from pathlib import Path
 
 import torch
@@ -93,12 +96,18 @@ def report(rows: list[dict], commit: str) -> str:
     Returns
     -------
     str
-        The document's text: what was measured, one table row per run, and a
-        last row with the mean over the runs.
+        The document's text: what was measured, then one table row per run.
+        Runs that differ only in their seed are kept together, and each such
+        group ends with a row holding the mean over its runs.
     """
-    # The columns to average over the runs for the last row.
+    # The columns to average over a model's runs.
     keys = ["raw_mean", "raw_bias", "negative_share", "clipped_mean", "clipped_bias", "added"]
-    mean = {key: sum(row[key] for row in rows) / len(rows) for key in keys}
+
+    # Group the runs by model: the run's name without its seed. A dict keeps
+    # the groups in the order in which their first run appears.
+    groups: dict[str, list[dict]] = {}
+    for row in rows:
+        groups.setdefault(re.sub(r"-seed\d+$", "", row["name"]), []).append(row)
 
     lines = [
         "# Where the networks' wet bias comes from",
@@ -122,9 +131,11 @@ def report(rows: list[dict], commit: str) -> str:
             f"{r['clipped_bias']:+.3f} | {r['added']:+.3f} |"
         )
 
-    # One row per run, then the mean over the runs.
-    lines += [table_row(row["name"], row) for row in rows]
-    lines.append(table_row(f"Mean of {len(rows)} runs", mean))
+    # For each model: one row per run, then the mean over its runs in bold.
+    for model, group in groups.items():
+        lines += [table_row(row["name"], row) for row in group]
+        mean = {key: sum(row[key] for row in group) / len(group) for key in keys}
+        lines.append(table_row(f"**{model}: mean of {len(group)} runs**", mean))
 
     lines += [
         "",
@@ -171,10 +182,18 @@ def main() -> None:
         model.to(device)
         model.eval()
 
-        # The raw outputs for every day, without recording gradients. `[:, 0]`
-        # drops the channel axis: (T, 1, H, W) becomes (T, H, W).
+        # The raw outputs for every day, without recording gradients. The days
+        # go through the network 256 at a time, because the U-Net's feature
+        # maps for all 730 days at once would not fit in the card's memory.
+        # `[:, 0]` drops the channel axis: (B, 1, H, W) becomes (B, H, W).
         with torch.no_grad():
-            raw = model(val.x, terrain, terrain64)[:, 0]
+            parts = [
+                model(val.x[start : start + 256], terrain, terrain64)[:, 0]
+                for start in range(0, len(val.x), 256)
+            ]
+
+        # Join the blocks back into one tensor of all days: (T, H, W).
+        raw = torch.cat(parts)
 
         rows.append({"name": run.name, **output_means(raw, val.y)})
 

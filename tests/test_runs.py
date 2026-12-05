@@ -3,9 +3,10 @@
 import csv
 import json
 
+import pytest
 import torch
 
-from nzrain.runs import save_run, save_scores
+from nzrain.runs import run_name, save_run, save_scores
 from nzrain.train import TrainConfig
 
 
@@ -106,3 +107,21 @@ def test_save_scores_creates_the_folder(tmp_path):
 
     scores = json.loads((tmp_path / "runs" / "climatology" / "scores.json").read_text())
     assert scores == {"val": {"land": {"crps": 3.0}}}
+
+
+def test_run_name_keeps_tagged_runs_apart():
+    """Check a run's name with and without a tag, and that a bad tag is refused.
+
+    Two sets of runs of one network (say, with a different patience) must get
+    different folders, or the second set would overwrite the first's records.
+    """
+    # The usual name, as used by every run made before tags existed.
+    assert run_name("deepesd", "mse", 0) == "deepesd-mse-seed0"
+
+    # With a tag, the name differs, and the seed still comes last.
+    assert run_name("deepesd", "mse", 0, tag="p15") == "deepesd-mse-p15-seed0"
+
+    # A tag with a hyphen, a space or a capital letter is refused.
+    for bad in ("p-15", "p 15", "P15", ""):
+        with pytest.raises(ValueError):
+            run_name("deepesd", "mse", 0, tag=bad)

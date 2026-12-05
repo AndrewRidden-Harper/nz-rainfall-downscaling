@@ -59,6 +59,10 @@ from nzrain.train import DEFAULT_LR, TrainConfig, train
 # Such a network gives the same map whatever the weather.
 DEAD_SPREAD = 0.01
 
+# The heading of the document's last section, which is written by hand and kept
+# when the tables above it are written again (see `kept_section`).
+KEPT_HEADING = "## Settings chosen"
+
 # The shorter patience values at which runs with a longer patience are replayed
 # from their records (see `replay_patience`).
 REPLAY_AT = (5, 15)
@@ -787,8 +791,46 @@ def sweep_report(all_results: list[dict], final_runs: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def kept_section(document: str) -> str:
+    r"""Find the part of an existing document that was written by hand.
+
+    The tables are written by this script, but which settings were chosen from
+    them, and why, is written by a person, under the heading in `KEPT_HEADING`
+    at the end of the document. Writing the tables again must not lose it.
+
+    Parameters
+    ----------
+    document : str
+        The text of the document as it is now.
+
+    Returns
+    -------
+    str
+        Everything from the line that holds the heading to the end, or an
+        empty string if the document has no such line.
+
+    Examples
+    --------
+    >>> kept_section("# Tables\n\nnumbers\n\n## Settings chosen\n\nlr 1e-3\n")
+    '## Settings chosen\n\nlr 1e-3\n'
+    >>> kept_section("# Tables\n\nnumbers\n")
+    ''
+    """
+    # Look for the heading on a line of its own.
+    lines = document.splitlines(keepends=True)
+    for position, line in enumerate(lines):
+        if line.strip() == KEPT_HEADING:
+            # Found: hand back this line and all that follow it.
+            return "".join(lines[position:])
+
+    return ""
+
+
 def write_report(args: argparse.Namespace) -> None:
     """Read the results files, print the document and save it.
+
+    A hand-written closing section of the document that is already there (see
+    `kept_section`) is carried over to the new one.
 
     Parameters
     ----------
@@ -798,6 +840,12 @@ def write_report(args: argparse.Namespace) -> None:
     all_results = [json.loads(path.read_text()) for path in args.results]
     final_runs = [read_final_run(folder) for folder in args.final_runs]
     report = sweep_report(all_results, final_runs)
+
+    # Carry over the hand-written section, after a blank line.
+    kept = kept_section(args.out.read_text()) if args.out.exists() else ""
+    if kept:
+        report += "\n" + kept
+
     print(report)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(report)

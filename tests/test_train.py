@@ -15,7 +15,14 @@ import torch.nn.functional as F
 from nzrain.data import Period
 from nzrain.losses import bernoulli_gamma_nll
 from nzrain.models import DeepESD, UNet
-from nzrain.train import TrainConfig, batch_loss, evaluate_loss, train
+from nzrain.train import (
+    DEFAULT_LR,
+    DEFAULT_PATIENCE,
+    TrainConfig,
+    batch_loss,
+    evaluate_loss,
+    train,
+)
 
 
 def make_period(x: torch.Tensor, y: torch.Tensor) -> Period:
@@ -274,3 +281,19 @@ def test_cpu_and_cuda_same_loss():
 
     # Equal to within 1 part in 10,000.
     assert cuda_loss == pytest.approx(cpu_loss, rel=1e-4)
+
+
+def test_every_network_has_its_usual_settings():
+    """Check the settings the command line falls back on for each network.
+
+    The final runs were trained with these values, and the documents quote
+    them. A changed number here would make new runs differ from the recorded
+    ones without anyone having decided it.
+    """
+    # Every network that has a usual learning rate has a usual patience too.
+    assert set(DEFAULT_LR) == set(DEFAULT_PATIENCE)
+
+    # The values chosen on the early-stopping years (docs/lr_sweep.md and
+    # docs/unet_sweep.md).
+    assert DEFAULT_LR == {"deepesd": 3e-4, "unet": 1e-3}
+    assert DEFAULT_PATIENCE == {"deepesd": 5, "unet": 15}

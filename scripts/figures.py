@@ -11,9 +11,14 @@ The models are the climatology baseline (its mean map) and the trained runs
 named on the command line. A run's predictions must already have been saved by
 ``scripts/evaluate.py`` for the same period.
 
+With ``--suffix``, that text is added to both file names, so that figures with
+a different set of models do not replace the ones already drawn.
+
 Usage:
     uv run python scripts/figures.py --runs runs/deepesd-mse-seed0
     uv run python scripts/figures.py --runs runs/deepesd-mse-seed0 --date 1979-07-28
+    uv run python scripts/figures.py --period test_hist --suffix rung2 \
+        --runs runs/deepesd-mse-seed0 runs/unet-mse-seed0
 """
 
 import argparse
@@ -417,7 +422,13 @@ def main() -> None:
         "--outputs-dir", type=Path, default=Path.home() / "data/cordex-ml-bench/outputs"
     )
     parser.add_argument("--out-dir", type=Path, default=Path("docs/figures"))
+    parser.add_argument(
+        "--suffix", default=None, help="text added to the end of both file names, such as rung2"
+    )
     args = parser.parse_args()
+
+    # The end of both file names: nothing, or an underscore and the suffix.
+    ending = "" if args.suffix is None else f"_{args.suffix}"
 
     # ---------------------------------------------------------------- load
 
@@ -470,7 +481,7 @@ def main() -> None:
     inputs_day = inputs.sel(time=period.time[k])
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = args.out_dir / f"example_day_{label}_{date_text}.png"
+    out_path = args.out_dir / f"example_day_{label}_{date_text}{ending}.png"
     figure_example_day(
         out_path,
         date_text,
@@ -487,7 +498,7 @@ def main() -> None:
 
     # Leave out the days with a missing input value, as the scores do.
     keep = torch.from_numpy(~period.nan_days)
-    out_path = args.out_dir / f"score_maps_{label}.png"
+    out_path = args.out_dir / f"score_maps_{label}{ending}.png"
     figure_score_maps(
         out_path,
         label.replace("_", " to "),

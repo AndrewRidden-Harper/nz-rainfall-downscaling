@@ -4,7 +4,9 @@ Nothing is trained here. The tests use made-up runs with losses chosen so that
 the right answer can be worked out by hand.
 """
 
+import argparse
 import importlib.util
+import json
 from pathlib import Path
 from types import ModuleType
 
@@ -168,3 +170,37 @@ def test_final_runs_table_pairs_runs_by_learning_rate_and_seed():
     # after 4 epochs). Seed 0's new run has no final run and is not listed.
     assert "| 1e-03 | 1 | 3.00 (3) | 5 | 2.00 (4) |" in lines
     assert not any("8.00" in line for line in lines)
+
+
+def test_writing_the_report_again_keeps_the_hand_written_section(tmp_path):
+    """Check that the report step carries over the section written by hand.
+
+    The tables are produced by the script; the choice made from them is written
+    by a person at the end of the same document. Producing the tables again
+    must replace the tables and leave that section as it was.
+    """
+    sweep = load_script()
+
+    # A results file with one made-up run, as the run step would save it.
+    results_path = tmp_path / "results.json"
+    results_path.write_text(json.dumps(made_up_results([made_up_run(0, 5, [3.0, 2.0, 2.5])])))
+
+    # An existing document: old tables, then the hand-written section.
+    out = tmp_path / "sweep.md"
+    chosen = "## Settings chosen\n\nLearning rate 1e-3, by hand.\n"
+    out.write_text("# Old title\n\nold numbers\n\n" + chosen)
+
+    # Write the report over it.
+    sweep.write_report(argparse.Namespace(results=[results_path], final_runs=[], out=out))
+    text = out.read_text()
+
+    # The old tables are gone, the new ones are there, and the section is kept
+    # once, at the end.
+    assert "old numbers" not in text
+    assert text.startswith("# Comparing training settings")
+    assert text.endswith(chosen)
+    assert text.count("## Settings chosen") == 1
+
+    # Writing it a second time changes nothing.
+    sweep.write_report(argparse.Namespace(results=[results_path], final_runs=[], out=out))
+    assert out.read_text() == text

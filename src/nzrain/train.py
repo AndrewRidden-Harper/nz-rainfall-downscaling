@@ -14,7 +14,10 @@ epoch the network is scored on the early-stopping years (1979 to 1980), which it
 never trains on. When that score has stopped improving, training stops, and the
 weights from the best epoch are kept ("early stopping").
 
-Usage: uv run python -m nzrain.train --model deepesd --seed 0 --device cuda
+Usage:
+    uv run python -m nzrain.train --model deepesd --seed 0
+    uv run python -m nzrain.train --model unet --seed 0
+    uv run python -m nzrain.train --model deepesd --seed 0 --patience 15 --tag p15
 """
 
 import argparse
@@ -31,14 +34,22 @@ from torch import nn
 from nzrain.data import Period, load_static, load_training_split
 from nzrain.losses import bernoulli_gamma_nll
 from nzrain.models import build_model
-from nzrain.runs import save_run
+from nzrain.runs import run_name, save_run
 
 # The learning rate each network uses, unless one is given on the command line.
 # DeepESD's was chosen on the early-stopping years from five candidates (see
 # docs/lr_sweep.md). The benchmark's own DeepESD script uses 1e-4, which trains
-# more slowly and stops at a higher loss here. The U-Net's is the design's
-# starting value (docs/design.md).
+# more slowly and stops at a higher loss here. The U-Net's was chosen on the
+# same years from three candidates (docs/unet_sweep.md).
 DEFAULT_LR = {"deepesd": 3e-4, "unet": 1e-3}
+
+# Early stopping's patience for each network, unless one is given on the
+# command line: the number of epochs in a row without a new lowest loss on the
+# early-stopping years after which training ends. DeepESD's runs were trained
+# and scored with 5 before the two values were compared. The U-Net's 15 was
+# chosen on the early-stopping years from 5, 15 and 30 (docs/unet_sweep.md),
+# where the same comparison showed that 5 ends DeepESD's runs too soon.
+DEFAULT_PATIENCE = {"deepesd": 5, "unet": 15}
 
 
 @dataclass
@@ -63,7 +74,8 @@ class TrainConfig:
         set high enough that early stopping, not this limit, ends a run.
     patience : int, default 5
         Stop after this many epochs in a row without a new lowest loss on the
-        early-stopping years.
+        early-stopping years. The command line does not use this default: it
+        uses each network's own value from `DEFAULT_PATIENCE`.
     clip_norm : float, default 1.0
         Upper limit on the overall size of the gradient in one step. A rare huge
         gradient (from an extreme rain day, say) is scaled down to this size, so
@@ -428,7 +440,8 @@ def main() -> None:
     """Train one network on the benchmark data, as asked on the command line.
 
     Reads the settings from the command line, loads the data, trains, and saves
-    the run's record under ``runs/<model>-<kind>-seed<seed>/``.
+    the run's record under ``runs/<model>-<kind>-seed<seed>/`` (with the tag
+    before the seed, if one is given: see `nzrain.runs.run_name`).
     """
     # Describe the command-line options. `argparse` reads them, checks them and
     # prints a help text for `--help`.
@@ -439,8 +452,9 @@ def main() -> None:
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--lr", type=float, default=None, help="default: the model's usual value")
 
-    # The two limits on how long training runs. Their defaults are read from
-    # `TrainConfig`, so that the numbers are written down in one place only.
+    # The two limits on how long training runs. The first default is read from
+    # `TrainConfig`, so that the number is written down in one place only. The
+    # second depends on the network, so it is looked up further down.
     parser.add_argument(
         "--max-epochs",
         type=int,
@@ -450,9 +464,14 @@ def main() -> None:
     parser.add_argument(
         "--patience",
         type=int,
-        default=TrainConfig.patience,
-        help="stop after this many epochs in a row without a new lowest early-stopping loss",
+        default=None,
+        help="stop after this many epochs in a row without a new lowest early-stopping loss "
+        "(default: the model's usual value)",
     )
+
+    # A label for runs whose settings differ from the usual ones. It goes into
+    # the run's name, so that those runs get folders of their own.
+    parser.add_argument("--tag", default=None, help="label added to the run's name, such as p15")
     parser.add_argument(
         "--data-dir", type=Path, default=Path.home() / "data/cordex-ml-bench/NZ_domain"
     )
@@ -470,18 +489,23 @@ def main() -> None:
     # Build the network with its random starting weights.
     model = build_model(args.model, args.kind)
 
-    # The settings of this run. The learning rate is the one given on the
-    # command line, or else the network's usual one.
+    # The settings of this run. The learning rate and the patience are the ones
+    # given on the command line, or else the network's usual ones.
     lr = args.lr if args.lr is not None else DEFAULT_LR[args.model]
+    patience = args.patience if args.patience is not None else DEFAULT_PATIENCE[args.model]
     cfg = TrainConfig(
         model=args.model,
         kind=args.kind,
         lr=lr,
         max_epochs=args.max_epochs,
-        patience=args.patience,
+        patience=patience,
         seed=args.seed,
         device=args.device,
     )
+
+    # The run's folder. Worked out before training, so that a tag that cannot
+    # be used stops the run now and not after the training is done.
+    run_dir = args.runs_dir / run_name(args.model, args.kind, args.seed, args.tag)
 
     # Train, timing the whole run.
     started = time.perf_counter()
@@ -490,7 +514,6 @@ def main() -> None:
 
     # Save the settings and the training curve. There are no scores yet: the
     # evaluation script adds them later.
-    run_dir = args.runs_dir / f"{args.model}-{args.kind}-seed{args.seed}"
     save_run(run_dir, cfg, result.history, None)
 
     # Save the best weights as well, moved to the processor so that the file can

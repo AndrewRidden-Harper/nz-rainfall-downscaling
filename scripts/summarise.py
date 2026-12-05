@@ -6,8 +6,9 @@ For every model and score it reports:
 
 - the mean over the model's runs, and their spread (the standard deviation);
 - a 95% interval for that mean from a bootstrap that resamples whole years;
-- the difference from the climatology baseline, with an interval from the same
-  resampled years (a paired comparison).
+- the difference from the climatology baseline, and from every network named
+  before it on the command line, each with an interval from the same resampled
+  years (a paired comparison).
 
 It reads the scores from each run's ``scores.json`` and the values saved for
 the bootstrap from ``~/data/cordex-ml-bench/outputs/<run>/``. It scores nothing
@@ -16,6 +17,8 @@ file and printed as Markdown tables, after a table of the training runs.
 
 Usage:
     uv run python scripts/summarise.py --period test_hist --runs runs/deepesd-mse-seed*
+    uv run python scripts/summarise.py --period test_hist \
+        --runs runs/deepesd-mse-seed* runs/unet-mse-seed*
 """
 
 import argparse
@@ -67,6 +70,8 @@ def model_name(run: Path) -> str:
     --------
     >>> model_name(Path("runs/deepesd-mse-seed7"))
     'deepesd-mse'
+    >>> model_name(Path("runs/deepesd-mse-p15-seed7"))
+    'deepesd-mse-p15'
     >>> model_name(Path("runs/climatology"))
     'climatology'
     """
@@ -137,8 +142,8 @@ def with_interval(entry: dict, decimals: int) -> str:
     return text
 
 
-def area_table(area: str, baseline: str, models: dict, differences: dict) -> str:
-    """Write one area's scores as a Markdown table.
+def scores_table(area: str, baseline: str, models: dict) -> str:
+    """Write one area's scores as a Markdown table, a row per score.
 
     Parameters
     ----------
@@ -149,17 +154,13 @@ def area_table(area: str, baseline: str, models: dict, differences: dict) -> str
     models : dict
         For each model's name, a dict with ``"n_runs"`` and ``"summary"`` (from
         `nzrain.summary.summarise_model`).
-    differences : dict
-        For each model other than the baseline, its comparison with the
-        baseline (from `nzrain.summary.compare_models`).
 
     Returns
     -------
     str
-        The table: one row per score. The baseline has one column. Every other
-        model has three: the mean over its runs with the bootstrap interval,
-        the standard deviation over its runs, and its difference from the
-        baseline with the paired interval.
+        The table. The baseline has one column. Every other model has two: the
+        mean over its runs with the bootstrap interval, and the standard
+        deviation over its runs.
 
     Examples
     --------
@@ -171,11 +172,10 @@ def area_table(area: str, baseline: str, models: dict, differences: dict) -> str
     ...     "clim": {"n_runs": 1, "summary": {"land": clim}},
     ...     "net": {"n_runs": 2, "summary": {"land": net}},
     ... }
-    >>> differences = {"net": {"land": {"mae": {"difference": -2.5, "ci": [-3.0, -2.0]}}}}
-    >>> print(area_table("land", "clim", models, differences))
-    | Score | clim | net, mean of 2 runs | SD over runs | net minus clim |
-    |---|---|---|---|---|
-    | MAE (mm/day) | 6.000 | 3.500 [3.000, 4.000] | 0.2500 | -2.500 [-3.000, -2.000] |
+    >>> print(scores_table("land", "clim", models))
+    | Score | clim | net, mean of 2 runs | SD over runs |
+    |---|---|---|---|
+    | MAE (mm/day) | 6.000 | 3.500 [3.000, 4.000] | 0.2500 |
     """
     # The models other than the baseline, in the order given.
     others = [name for name in models if name != baseline]
@@ -185,7 +185,7 @@ def area_table(area: str, baseline: str, models: dict, differences: dict) -> str
     for name in others:
         n_runs = models[name]["n_runs"]
         runs_text = "1 run" if n_runs == 1 else f"mean of {n_runs} runs"
-        header += [f"{name}, {runs_text}", "SD over runs", f"{name} minus {baseline}"]
+        header += [f"{name}, {runs_text}", "SD over runs"]
     lines = ["| " + " | ".join(header) + " |", "|---" * len(header) + "|"]
 
     for score, title, decimals in ROWS:
@@ -199,17 +199,61 @@ def area_table(area: str, baseline: str, models: dict, differences: dict) -> str
 
             # The spread over runs: one more decimal place, since it is small.
             spread = "–" if entry["sd"] is None else f"{entry['sd']:.{decimals + 1}f}"
-            cells += [
-                with_interval(entry, decimals),
-                spread,
-                with_interval(differences[name][area][score], decimals),
-            ]
+            cells += [with_interval(entry, decimals), spread]
         lines.append("| " + " | ".join(cells) + " |")
 
     return "\n".join(lines)
 
 
-def training_row(name: str, lr: float, history: list[dict]) -> str:
+def differences_table(area: str, comparisons: dict) -> str:
+    """Write one area's differences between models as a Markdown table.
+
+    Parameters
+    ----------
+    area : str
+        ``"domain"`` or ``"land"``.
+    comparisons : dict
+        For each comparison's title, such as ``"net minus clim"``, the result
+        of `nzrain.summary.compare_models` for that pair of models.
+
+    Returns
+    -------
+    str
+        The table: one row per score and one column per comparison, each cell
+        holding the difference of the two models' means and, where there is
+        one, its paired interval.
+
+    Examples
+    --------
+    >>> comparisons = {
+    ...     "net minus clim": {"land": {"mae": {"difference": -2.5, "ci": [-3.0, -2.0]}}},
+    ...     "net2 minus net": {"land": {"mae": {"difference": 0.25, "ci": [-0.5, 1.0]}}},
+    ... }
+    >>> print(differences_table("land", comparisons))
+    | Score | net minus clim | net2 minus net |
+    |---|---|---|
+    | MAE (mm/day) | -2.500 [-3.000, -2.000] | 0.250 [-0.500, 1.000] |
+    """
+    # The heading row and the row of dashes under it.
+    header = ["Score", *comparisons]
+    lines = ["| " + " | ".join(header) + " |", "|---" * len(header) + "|"]
+
+    # The first comparison says which scores this area has.
+    first = next(iter(comparisons.values()))[area]
+
+    for score, title, decimals in ROWS:
+        # Leave out a score this area does not have (RALSD over land).
+        if score not in first:
+            continue
+
+        cells = [title]
+        cells += [with_interval(pair[area][score], decimals) for pair in comparisons.values()]
+        lines.append("| " + " | ".join(cells) + " |")
+
+    return "\n".join(lines)
+
+
+def training_row(name: str, lr: float, patience: int, history: list[dict]) -> str:
     """Write one training run as a row of a Markdown table.
 
     Parameters
@@ -218,6 +262,8 @@ def training_row(name: str, lr: float, history: list[dict]) -> str:
         The run's name.
     lr : float
         Its learning rate.
+    patience : int
+        Its early-stopping patience, in epochs.
     history : list of dict
         The run's training curve, one dict per epoch as read from its
         ``history.csv``: ``epoch``, ``fit_loss``, ``val_loss`` and ``seconds``,
@@ -226,9 +272,9 @@ def training_row(name: str, lr: float, history: list[dict]) -> str:
     Returns
     -------
     str
-        The run's name, its learning rate, the number of epochs it ran, the
-        epoch with the lowest loss on the early-stopping years, that loss, and
-        the run's training time in seconds.
+        The run's name, its learning rate, its patience, the number of epochs
+        it ran, the epoch with the lowest loss on the early-stopping years,
+        that loss, and the run's training time in seconds.
 
     Examples
     --------
@@ -237,8 +283,8 @@ def training_row(name: str, lr: float, history: list[dict]) -> str:
     ...     {"epoch": "2", "fit_loss": "40.0", "val_loss": "30.25", "seconds": "0.5"},
     ...     {"epoch": "3", "fit_loss": "35.0", "val_loss": "31.0", "seconds": "0.5"},
     ... ]
-    >>> training_row("net-seed0", 0.0003, curve)
-    '| net-seed0 | 3e-04 | 3 | 2 | 30.25 | 1.5 |'
+    >>> training_row("net-seed0", 0.0003, 5, curve)
+    '| net-seed0 | 3e-04 | 5 | 3 | 2 | 30.25 | 1.5 |'
     """
     # The epoch whose loss on the early-stopping years is lowest: the one kept.
     best = min(history, key=lambda row: float(row["val_loss"]))
@@ -247,7 +293,7 @@ def training_row(name: str, lr: float, history: list[dict]) -> str:
     seconds = sum(float(row["seconds"]) for row in history)
 
     return (
-        f"| {name} | {lr:.0e} | {len(history)} | {best['epoch']} "
+        f"| {name} | {lr:.0e} | {patience} | {len(history)} | {best['epoch']} "
         f"| {float(best['val_loss']):.2f} | {seconds:.1f} |"
     )
 
@@ -267,15 +313,16 @@ def training_table(runs: list[Path]) -> str:
         years, in mm squared.
     """
     lines = [
-        "| Run | Learning rate | Epochs run | Best epoch | Lowest early-stopping loss | Seconds |",
-        "|---|---|---|---|---|---|",
+        "| Run | Learning rate | Patience | Epochs run | Best epoch "
+        "| Lowest early-stopping loss | Seconds |",
+        "|---|---|---|---|---|---|---|",
     ]
     for run in runs:
         # The run's settings and its training curve.
         config = json.loads((run / "config.json").read_text())
         with (run / "history.csv").open() as f:
             history = list(csv.DictReader(f))
-        lines.append(training_row(run.name, config["lr"], history))
+        lines.append(training_row(run.name, config["lr"], config["patience"], history))
 
     return "\n".join(lines)
 
@@ -341,15 +388,27 @@ def main() -> None:
         raise SystemExit(f"The runs were not all scored on the same days: {sorted(period_facts)}")
     years_text, n_days = period_facts.pop()
 
-    # ------------------------------------------------- against the baseline
+    # ---------------------------------------------------------- comparisons
+
+    # The networks, in the order they were named on the command line.
+    networks = [name for name in models if name != baseline]
 
     # Each network minus the baseline, score by score, with paired intervals.
     differences = {
         name: compare_models(
             models[name]["summary"], boots[name], models[baseline]["summary"], boots[baseline]
         )
-        for name in models
-        if name != baseline
+        for name in networks
+    }
+
+    # Each network minus every network named before it, in the same way. With
+    # DeepESD's runs first and the U-Net's second, this is "U-Net minus DeepESD".
+    between = {
+        f"{later} minus {earlier}": compare_models(
+            models[later]["summary"], boots[later], models[earlier]["summary"], boots[earlier]
+        )
+        for position, later in enumerate(networks)
+        for earlier in networks[:position]
     }
     seconds = time.perf_counter() - started
 
@@ -366,6 +425,7 @@ def main() -> None:
         "baseline": baseline,
         "models": models,
         "minus_baseline": differences,
+        "between_models": between,
     }
     out = args.out if args.out is not None else Path(f"runs/summary_{args.period}.json")
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -376,10 +436,18 @@ def main() -> None:
     print("### Training runs\n")
     print(training_table(args.runs))
     print(f"\n{years_text}, {n_days} days scored; {args.n_boot} bootstrap replicates")
+
+    # Every comparison, under the title that heads its column: the ones with
+    # the baseline first, then the ones between networks.
+    comparisons = {f"{name} minus {baseline}": differences[name] for name in networks}
+    comparisons.update(between)
+
     for area in AREAS:
         title = "Whole domain" if area == "domain" else "Land only"
-        print(f"\n### {title}\n")
-        print(area_table(area, baseline, models, differences))
+        print(f"\n### {title}: scores\n")
+        print(scores_table(area, baseline, models))
+        print(f"\n### {title}: differences\n")
+        print(differences_table(area, comparisons))
     print(f"\nbootstrap and summary {seconds:.1f} s; saved to {out}")
 
 

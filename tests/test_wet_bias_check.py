@@ -1,0 +1,90 @@
+"""Tests for ``scripts/wet_bias_check.py``: how its table groups the runs.
+
+Nothing is predicted here. The tests give the report made-up results, with
+numbers chosen so that each group's mean can be worked out by hand.
+"""
+
+import importlib.util
+from pathlib import Path
+from types import ModuleType
+
+# The script's file. It is not part of the installed package, so it is loaded
+# from its path.
+SCRIPT = Path(__file__).parents[1] / "scripts" / "wet_bias_check.py"
+
+
+def load_script() -> ModuleType:
+    """Load ``scripts/wet_bias_check.py`` as a module, without running its ``main``.
+
+    Returns
+    -------
+    types.ModuleType
+        The script's module, whose functions can then be called.
+    """
+    spec = importlib.util.spec_from_file_location("wet_bias_check", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def made_up_row(name: str, raw_mean: float) -> dict:
+    """Make one run's result as `output_means` would, from its raw mean.
+
+    Parameters
+    ----------
+    name : str
+        The run's name.
+    raw_mean : float
+        The mean of its raw outputs, in mm/day.
+
+    Returns
+    -------
+    dict
+        The result, for a true mean of 3 mm/day, with a tenth of the outputs
+        negative and half a millimetre added by setting them to 0.
+    """
+    return {
+        "name": name,
+        "true_mean": 3.0,
+        "raw_mean": raw_mean,
+        "negative_share": 0.1,
+        "clipped_mean": raw_mean + 0.5,
+        "raw_bias": raw_mean - 3.0,
+        "clipped_bias": raw_mean + 0.5 - 3.0,
+        "added": 0.5,
+    }
+
+
+def test_report_gives_each_network_its_own_mean_row():
+    """Check that runs are grouped by network and averaged within their group.
+
+    One mean over the runs of two different networks would describe neither.
+    """
+    script = load_script()
+
+    # Two runs of one network, with raw means 2 and 4, and one of another, with 5.
+    rows = [
+        made_up_row("neta-mse-seed0", 2.0),
+        made_up_row("neta-mse-seed1", 4.0),
+        made_up_row("netb-mse-seed0", 5.0),
+    ]
+    lines = script.report(rows, "abc").splitlines()
+
+    # The table's rows, in order: the lines that start a table row, after the
+    # heading row and the row of dashes.
+    table = [line for line in lines if line.startswith("| ")][1:]
+    names = [line.split("|")[1].strip() for line in table]
+    assert names == [
+        "neta-mse-seed0",
+        "neta-mse-seed1",
+        "**neta-mse: mean of 2 runs**",
+        "netb-mse-seed0",
+        "**netb-mse: mean of 1 runs**",
+    ]
+
+    # The first network's mean row: raw mean 3.000, which is no bias at all.
+    assert "| 3.000 | +0.000 |" in table[2]
+
+    # The second network's mean row is its single run's.
+    assert "| 5.000 | +2.000 |" in table[4]
