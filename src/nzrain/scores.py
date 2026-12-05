@@ -87,6 +87,65 @@ def crps_ensemble(obs: torch.Tensor, ens: torch.Tensor) -> torch.Tensor:
     return (2 / m**2) * ((x - obs) * (m * above - i + 0.5)).sum(dim=0)
 
 
+def ensemble_spread(ens: torch.Tensor) -> torch.Tensor:
+    """Compute the spread term of the CRPS: half the mean distance between members.
+
+    Parameters
+    ----------
+    ens : torch.Tensor, shape (M, ...)
+        The M ensemble members, stacked along the first axis.
+
+    Returns
+    -------
+    torch.Tensor, shape (...)
+        ``0.5 * mean |x_i - x_j|`` over all M x M pairs of members, in the
+        units of the data. This is the second term of `crps_ensemble`.
+
+    Notes
+    -----
+    The term matters for one question: how much does the CRPS change because
+    the forecast is represented by only M random draws? `crps_ensemble` scores
+    the members as if they were the whole forecast. Among the M x M pairs, the
+    M pairs of a member with itself have distance 0, so the mean distance is
+    too small by the factor (M - 1) / M compared with two independent draws
+    from the distribution the members came from. The CRPS is therefore a
+    little too high on average. The "fair" estimator divides by M (M - 1)
+    instead of M squared, which removes the error on average::
+
+        fair CRPS = CRPS - spread / (M - 1)
+
+    So ``spread / (M - 1)`` is the amount by which a CRPS from M draws is too
+    high. It shrinks in proportion to 1 / M.
+
+    As in `crps_ensemble`, the M x M pairs are not formed. With the members
+    sorted in increasing order, ``x_(1) <= ... <= x_(M)``::
+
+        spread = (1 / M^2) * sum_i (2 i - M - 1) * x_(i)
+
+    Examples
+    --------
+    Three members: 0, 2 and 4 mm. The six pairs of different members are 2, 2
+    and 4 mm apart, each counted twice, and three pairs are a member with
+    itself: the mean distance is 16 / 9, and half of it is 0.889:
+
+    >>> ensemble_spread(torch.tensor([0.0, 2.0, 4.0]))
+    tensor(0.8889)
+    """
+    # Number of ensemble members, M.
+    m = ens.shape[0]
+
+    # Sort the members from smallest to largest, separately for every cell and day.
+    x = torch.sort(ens, dim=0).values
+
+    # The weight of each sorted member: 2 i - M - 1 for i = 1, ..., M. It runs
+    # from -(M - 1) for the smallest member to +(M - 1) for the largest.
+    i = torch.arange(1, m + 1, device=ens.device, dtype=ens.dtype)
+    weight = (2 * i - m - 1).view(m, *([1] * (ens.dim() - 1)))
+
+    # The weighted sum over the members, divided by M squared.
+    return (weight * x).sum(dim=0) / m**2
+
+
 def crps_ensemble_chunked(
     obs: torch.Tensor,
     ens_fn: Callable[[slice], torch.Tensor],

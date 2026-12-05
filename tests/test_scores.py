@@ -14,6 +14,7 @@ from nzrain.scores import (
     bootstrap_years,
     crps_ensemble,
     crps_ensemble_chunked,
+    ensemble_spread,
     year_picks,
 )
 
@@ -66,6 +67,44 @@ def test_crps_matches_scoringrules():
 
     # Equal to within 32-bit rounding.
     assert np.allclose(crps_ensemble(obs, ens).numpy(), ref, rtol=1e-5)
+
+
+def test_spread_term_is_half_the_mean_distance_between_members():
+    """Check the spread term against the definition, every pair written out.
+
+    The spread term is half the mean absolute difference between two members,
+    over all M x M pairs (a member paired with itself counts as 0).
+    """
+    torch.manual_seed(0)
+    ens = torch.rand(7, 5, 3) * 10  # 7 members for a 5 x 3 grid
+
+    # Every pair of members: (7, 7, 5, 3), then the mean over the 49 pairs.
+    pairs = (ens[:, None] - ens[None, :]).abs()
+    expected = 0.5 * pairs.mean(dim=(0, 1))
+
+    assert torch.allclose(ensemble_spread(ens), expected, atol=1e-5)
+
+
+def test_spread_term_turns_the_crps_into_the_fair_estimate():
+    """Check the size of the small-ensemble error against ``scoringrules``.
+
+    The estimator used in this project treats the members as the whole
+    forecast. When they are a few random draws from a wider distribution, the
+    spread between them is a little too small on average, and the CRPS comes
+    out a little too high. The "fair" estimator corrects for this. The two
+    differ by exactly the spread term divided by M - 1.
+    """
+    rng = np.random.default_rng(0)
+    obs = torch.from_numpy(rng.gamma(0.5, 6.0, size=(4, 6)).astype(np.float32))
+    ens = torch.from_numpy(rng.gamma(0.5, 6.0, size=(10, 4, 6)).astype(np.float32))
+
+    # This project's estimate, less the spread term over M - 1.
+    ours = crps_ensemble(obs, ens) - ensemble_spread(ens) / (10 - 1)
+
+    # The fair estimate from the reference package.
+    fair = scoringrules.crps_ensemble(obs.numpy(), ens.numpy(), m_axis=0, estimator="fair")
+
+    assert np.allclose(ours.numpy(), fair, atol=1e-5)
 
 
 def test_chunked_equals_unchunked():

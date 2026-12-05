@@ -10,7 +10,7 @@ import pytest
 import torch
 from scipy.stats import gamma
 
-from nzrain.losses import bernoulli_gamma_nll, bg_mean, bg_sample
+from nzrain.losses import bernoulli_gamma_nll, bg_mean, bg_quantile, bg_sample
 
 
 def make_params(p: float, alpha: float, beta: float, n: int = 1) -> torch.Tensor:
@@ -145,3 +145,57 @@ def test_samples_nonnegative_and_dry_fraction():
     # Every draw that is not 0 is above the threshold: a wet draw is 1 mm plus a
     # positive gamma amount.
     assert (draws[draws > 0] > 1.0).all()
+
+
+def test_quantile_matches_scipy_on_the_wet_part():
+    """Check the quantile of the distribution against SciPy's gamma functions.
+
+    With a 40% chance of a wet day, the lowest 60% of the distribution is the
+    value 0. Above that, the level q lies a share u = (q - 0.6) / 0.4 of the
+    way through the wet part, and the quantile is 1 mm plus the gamma's
+    quantile at u, which SciPy gives.
+    """
+    params = make_params(0.4, 0.7, 6.0)
+
+    for q in (0.7, 0.9, 0.95, 0.99):
+        # The share of the wet part below the level, then SciPy's answer.
+        u = (q - 0.6) / 0.4
+        expected = 1.0 + gamma.ppf(u, a=0.7, scale=6.0)
+
+        assert bg_quantile(params, q).item() == pytest.approx(expected, rel=1e-4)
+
+
+def test_quantile_is_zero_while_the_level_is_within_the_dry_part():
+    """Check that a level no higher than the chance of a dry day gives 0 mm.
+
+    With a 40% chance of a wet day, 60% of the distribution is exactly 0. So
+    the median (q = 0.5) is 0, and so is the quantile at exactly 0.6.
+    """
+    params = make_params(0.4, 0.7, 6.0)
+
+    assert bg_quantile(params, 0.5).item() == 0.0
+    assert bg_quantile(params, 0.6).item() == 0.0
+
+    # Just above the dry part, the quantile is just above the 1 mm threshold.
+    assert 1.0 <= bg_quantile(params, 0.601).item() < 1.01
+
+
+def test_quantile_agrees_with_the_share_of_draws_below_it():
+    """Check the quantile against the sampler: 95% of draws fall below the 0.95 quantile.
+
+    The quantile and the sampler are separate code, so each tests the other.
+    Several cells with different parameters are checked at once.
+    """
+    # Four cells: wet-day chances from 10% to 90%, and different gammas.
+    p = torch.tensor([0.1, 0.4, 0.7, 0.9])
+    alpha = torch.tensor([0.3, 0.7, 1.5, 4.0])
+    beta = torch.tensor([12.0, 6.0, 3.0, 2.0])
+    params = torch.stack([p, alpha, beta]).view(1, 3, 1, 4)
+
+    # The 0.95 quantile of each cell, and 200,000 draws per cell.
+    q95 = bg_quantile(params, 0.95)  # (1, 1, 4)
+    draws = bg_sample(params, 200_000, torch.Generator().manual_seed(0))  # (n, 1, 1, 4)
+
+    # The share of each cell's draws at or below its quantile is 0.95.
+    share = (draws <= q95).float().mean(dim=0).flatten()
+    assert torch.allclose(share, torch.full((4,), 0.95), atol=3e-3)

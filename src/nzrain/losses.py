@@ -152,6 +152,103 @@ def bg_mean(params: torch.Tensor, threshold: float = WET_THRESHOLD) -> torch.Ten
     return p * wet_day_mean
 
 
+def bg_quantile(
+    params: torch.Tensor,
+    q: float,
+    threshold: float = WET_THRESHOLD,
+    steps: int = 40,
+) -> torch.Tensor:
+    """Compute a quantile of the predicted distribution at every cell.
+
+    The quantile at level ``q`` is the amount of rain that the distribution
+    says will not be exceeded with probability ``q``. At 0.5 it is the median;
+    at 0.95 it is an amount that is exceeded on one day in twenty.
+
+    Parameters
+    ----------
+    params : torch.Tensor, shape (B, 3, H, W)
+        Predicted wet-day probability ``p``, gamma shape ``alpha`` and gamma scale
+        ``beta`` (mm), for every day and grid cell.
+    q : float
+        The level, between 0 and 1.
+    threshold : float, default WET_THRESHOLD
+        Rain above this (mm) counts as a wet day.
+    steps : int, default 40
+        Halvings of the search interval (see Notes). 40 is more than the
+        precision of 32-bit numbers can use.
+
+    Returns
+    -------
+    torch.Tensor, shape (B, H, W)
+        The quantile in mm/day: exactly 0 where the chance of a dry day is at
+        least ``q``, and otherwise above the threshold.
+
+    Notes
+    -----
+    The distribution has a lump of probability ``1 - p`` at 0 mm (a dry day).
+    If ``q`` is within that lump, the quantile is 0. Otherwise the level lies
+    in the wet part, a share ``u = (q - (1 - p)) / p`` of the way through it,
+    and the quantile is the threshold plus the gamma's quantile at ``u``.
+
+    PyTorch has no function for a gamma quantile, but it has the gamma's
+    cumulative probability (``torch.special.gammainc``), which rises steadily
+    with the amount. So the quantile is found by bisection: start with an
+    interval that holds it, and halve the interval ``steps`` times, each time
+    keeping the half in which the cumulative probability crosses ``u``.
+
+    Examples
+    --------
+    A cell with a 40% chance of rain. The median is 0, since a dry day is more
+    likely than not. The 0.95 quantile is in the wet part:
+
+    >>> params = torch.tensor([0.4, 1.0, 5.0]).view(1, 3, 1, 1)
+    >>> bg_quantile(params, 0.5)
+    tensor([[[0.]]])
+    >>> bg_quantile(params, 0.95)
+    tensor([[[11.3972]]])
+    """
+    # Split the model's output into its three maps, each of shape (B, H, W).
+    p = params[:, 0]  # probability that the day is wet
+    alpha = params[:, 1]  # gamma shape
+    beta = params[:, 2]  # gamma scale in mm
+
+    # The chance of a dry day, and whether the level lies above that lump.
+    dry = 1.0 - p
+    in_wet_part = q > dry
+
+    # The share of the wet part that lies below the level: between 0 and 1.
+    # Where the level is in the dry lump the value is not used; clamping keeps
+    # it a valid probability there too. The upper limit is the largest 32-bit
+    # number below 1.
+    u = ((q - dry) / p).clamp(min=0.0, max=1.0 - 6e-8)
+
+    # The search works on the amount divided by the scale, `x`, for which the
+    # cumulative probability is gammainc(alpha, x). Start the interval at
+    # [0, hi], with `hi` well above the gamma's mean (alpha) for its spread.
+    lo = torch.zeros_like(alpha)
+    hi = alpha + 10.0 * alpha.sqrt() + 20.0
+
+    # Make sure the interval holds the quantile: double `hi` wherever the
+    # cumulative probability there is still below `u`.
+    for _ in range(20):
+        hi = torch.where(torch.special.gammainc(alpha, hi) < u, 2.0 * hi, hi)
+
+    # Bisection: look at the middle of the interval. If the cumulative
+    # probability there is below `u`, the quantile is in the upper half;
+    # otherwise it is in the lower half.
+    for _ in range(steps):
+        mid = 0.5 * (lo + hi)
+        below = torch.special.gammainc(alpha, mid) < u
+        lo = torch.where(below, mid, lo)
+        hi = torch.where(below, hi, mid)
+
+    # The amount above the threshold: the middle of the final interval, back in mm.
+    amount = beta * 0.5 * (lo + hi)
+
+    # Wet part: the threshold plus that amount. Dry lump: exactly 0.
+    return torch.where(in_wet_part, threshold + amount, torch.zeros_like(amount))
+
+
 def bg_sample(
     params: torch.Tensor,
     n: int,
