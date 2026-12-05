@@ -243,7 +243,7 @@ def read_run(run: Path, outputs_dir: Path, truth: torch.Tensor, land: torch.Tens
     if not np.isclose(mae, scores["domain"]["mae"], rtol=1e-4):
         raise ValueError(f"{run.name}: saved predictions do not match its saved scores.")
 
-    out = {
+    out: dict = {
         "kind": config["kind"],
         "lr": config["lr"],
         "patience": config["patience"],
@@ -251,8 +251,11 @@ def read_run(run: Path, outputs_dir: Path, truth: torch.Tensor, land: torch.Tens
         "epochs": len((run / "history.csv").read_text().strip().splitlines()) - 1,
     }
     for area, mask in (("domain", None), ("land", land)):
-        out[area] = {key: scores[area][key] for key, _, _ in ROWS if key in scores[area]}
-        out[area]["wet_share"] = wet_day_share(pred, mask)
+        # The saved scores of this area, and the share of wet days, which is
+        # computed here from the saved maps.
+        area_scores = {key: scores[area][key] for key, _, _ in ROWS if key in scores[area]}
+        area_scores["wet_share"] = wet_day_share(pred, mask)
+        out[area] = area_scores
     return out
 
 
