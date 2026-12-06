@@ -58,13 +58,12 @@ DEFAULT_PATIENCE = {"deepesd": 15, "unet": 15}
 # "bg"), where they differ from those of the same network trained with squared
 # error. They were chosen on the early-stopping years, each network's in a
 # comparison of its own (docs/unet_bg_sweep.md, docs/deepesd_bg_sweep.md). The
-# U-Net's first ten runs of this kind were trained with learning rate 3e-3,
-# patience 30 and a limit of 600 epochs, and one of them failed; they are
-# kept, and are reproduced with `--lr 3e-3 --patience 30 --max-epochs 600`.
-# DeepESD of this kind gave the same output every day in some runs at 1e-3 and
-# above, so it has the lowest learning rate compared, and a patience of 30,
-# because a patience of 15 would have ended four runs in five too soon.
-BG_SETTINGS = {"unet": {"lr": 3e-4}, "deepesd": {"lr": 1e-4, "patience": 30}}
+# U-Net's comparison gave the settings it has with squared error, so it has no
+# entry here. DeepESD of this kind gave the same output every day in some runs
+# at 1e-3 and above, so it has the lowest learning rate compared, and a
+# patience of 30, because a patience of 15 would have ended three runs in five
+# too soon.
+BG_SETTINGS: dict[str, dict] = {"deepesd": {"lr": 1e-4, "patience": 30}}
 
 # The settings of the U-Net trained with absolute error (kind "mae") and with
 # squared error on log(1 + rain) (kind "logmse"), where they differ from its
@@ -577,7 +576,7 @@ def usual_settings(model: str, kind: str) -> dict:
     >>> usual_settings("unet", "mse")
     {'lr': 0.001, 'patience': 15, 'max_epochs': 300}
     >>> usual_settings("unet", "bg")
-    {'lr': 0.0003, 'patience': 15, 'max_epochs': 300}
+    {'lr': 0.001, 'patience': 15, 'max_epochs': 300}
     >>> usual_settings("deepesd", "bg")
     {'lr': 0.0001, 'patience': 30, 'max_epochs': 300}
     """
