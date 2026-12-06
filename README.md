@@ -2,7 +2,7 @@
 
 ![The task: fifteen coarse weather maps go in, and a fine map of rain comes out](docs/figures/task.png)
 
-A learning project: small PyTorch networks that turn coarse climate-model fields over New Zealand into daily rainfall on a grid of about 10 km, using the public CORDEX-ML-Bench data. I built it with Claude Code, to get hands-on experience with deep learning on real data.
+Small PyTorch networks that turn coarse climate-model fields over New Zealand into daily rainfall on a grid of about 10 km, using the public CORDEX-ML-Bench data. Built with Claude Code.
 
 Four networks are compared with a baseline that ignores the day's weather, on 20 years that took no part in training. Each step lowers the error: a network in place of the baseline, a second architecture in place of the first, and a predicted distribution in place of a single value. The maps still lack the detail of real rain, and their heaviest rain is too weak.
 
