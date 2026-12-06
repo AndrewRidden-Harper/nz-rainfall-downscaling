@@ -101,7 +101,7 @@ What did not change:
 
 ## The limits
 
-- **These years were also used to stop training and to choose each loss's settings.** Every number here is therefore a little better than it would be on other years, in the same way for all three losses. Nothing here was scored on 1981 to 2000, and nothing here changes the tables in `docs/results.md`.
+- **These years were also used to stop training and to choose each loss's settings.** Every number here is therefore likely to be a little better than it would be on other years. Nothing here was scored on 1981 to 2000, and nothing here changes the tables in `docs/results.md`.
 - **Few runs, two years, no intervals.** There are five runs for each new loss and ten for squared error, and a difference is set only against the spread between runs.
 - **One network and one region.** What a loss does to another network, or to rain elsewhere, is not shown.
 - **The losses do not share their settings.** Each has the learning rate and the patience that its own comparison gave (`docs/loss_study_mae_sweep.md`, `docs/loss_study_logmse_sweep.md`, `docs/unet_sweep.md`): 1e-3 and 15 for squared error, 1e-3 and 30 for absolute error, 3e-3 and 30 for the log loss. For the log loss the comparison did not tell the three learning rates apart. So a column compares a loss as trained here, and not the loss alone.

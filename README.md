@@ -142,7 +142,7 @@ One epoch of training (one pass through the 6,570 fitting days, followed by scor
 - **The mean of each Bernoulli-gamma model's distributions is too dry**, by about 0.2 mm/day over the domain. Part of that is built in: an amount of 1 mm or less counts as none (findings 17 and 27).
 - **The Bernoulli-gamma models have a higher RMSE than the same networks trained on squared error** (findings 16 and 26).
 - **The maps lack the detail of real rain.** The two U-Nets' maps are too smooth, and the mean of the Bernoulli-gamma DeepESD's distributions is speckled from cell to cell (findings 12 and 29).
-- **A map of random draws is not a rain field.** The distributions hold the heavy rain cell by cell, but each cell is drawn on its own, so no drawn map has the bands of real rain (finding 19).
+- **A map of random draws is not a rain field.** The distributions hold the heavy rain cell by cell, but each cell is drawn on its own. A drawn map is therefore speckled: neighbouring cells do not vary together as they do in real rain (finding 19).
 - **DeepESD's first runs stopped too early.** They used a patience of 5. The network was trained again with 15, and both sets are reported (`docs/results.md`, "The first DeepESD runs, with patience 5").
 - **The first setting of the Bernoulli-gamma U-Net failed in one run of ten.** That run predicts the same distribution every day. The learning rate was lowered by the rule set beforehand ([`docs/unet_bg_sweep.md`](docs/unet_bg_sweep.md)).
 - **The Bernoulli-gamma DeepESD often failed in the same way at higher learning rates**: in 10 of the 15 runs of its comparison at 1e-3 and above ([`docs/deepesd_bg_sweep.md`](docs/deepesd_bg_sweep.md)). Why was not looked into.

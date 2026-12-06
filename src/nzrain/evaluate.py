@@ -1209,8 +1209,9 @@ def distribution_checks(
         `wet_day_check` and two more, in mm/day:
 
         - ``mae_median``: the mean absolute error of the distribution's median;
-        - ``crps_under_1mm``: the part of the CRPS that comes from amounts of
-          1 mm or less being predicted as exactly 0 (see Notes).
+        - ``crps_under_1mm``: how much higher the CRPS is against the rainfall
+          as it fell than against the same rainfall with every amount of 1 mm
+          or less set to 0 (see Notes).
 
     Notes
     -----
@@ -1220,16 +1221,20 @@ def distribution_checks(
     more likely dry than wet it is 0. The median's error therefore shows what
     a single value chosen for the absolute error can reach, beside the mean's.
 
-    The cost of small amounts. The distribution puts a lump of probability
+    Small amounts in the truth. The distribution puts a lump of probability
     1 - p on exactly 0 mm and none between 0 and the 1 mm threshold. When an
     amount y of 1 mm or less fell, the CRPS is ``y * (1 - 2 p)`` higher than if
-    exactly 0 mm had fell: writing the CRPS as the squared area between the
+    exactly 0 mm had fallen: writing the CRPS as the squared area between the
     forecast's cumulative probability (1 - p all the way from 0 to 1 mm) and
     the step at y, moving the step from 0 to y changes the area by
     ``y * ((1 - p)^2 - p^2)``. ``crps_under_1mm`` is this amount averaged over
     all days and cells (0 where more than 1 mm fell). It is the difference
     between the CRPS against the rainfall as it fell and the CRPS against
-    rainfall with every amount of 1 mm or less set to 0.
+    rainfall with every amount of 1 mm or less set to 0. The forecast is the
+    same in both. The number therefore says how much of the score depends on
+    how small amounts are counted in the truth. It does not say what a
+    distribution that covered small amounts would score, and at a cell where
+    rain is likely (p above one half) it is negative.
     """
     # The wet-day check, on the predicted probability (the first parameter).
     out = wet_day_check(params[:, 0], truth, period, land)
