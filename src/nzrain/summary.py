@@ -226,9 +226,10 @@ def compare_models(summary_a: dict, boot_a: dict, summary_b: dict, boot_b: dict)
     -----
     Both models' replicates were computed on the same resampled years, so
     subtracting them replicate by replicate gives the difference on each
-    resampled period. An interval that does not contain 0 means that the sign of
-    the difference does not depend on which years happened to be in the test
-    period.
+    resampled period. An interval that does not contain 0 means that resampling the
+    test years rarely reverses the sign of the difference. It is computed for
+    the trained networks as they are, and says nothing about training them
+    again.
     """
     out: dict = {}
     for area in AREAS:

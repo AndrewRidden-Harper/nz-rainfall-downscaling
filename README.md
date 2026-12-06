@@ -4,7 +4,7 @@
 
 Small PyTorch networks that turn coarse climate-model fields over New Zealand into daily rainfall on a grid of about 10 km, using the public CORDEX-ML-Bench data. Built with Claude Code.
 
-Four networks are compared with a baseline that ignores the day's weather, on 20 years that took no part in training. Each step lowers the error: a network in place of the baseline, a second architecture in place of the first, and a predicted distribution in place of a single value. The maps still lack the detail of real rain, and their heaviest rain is too weak.
+Four networks are compared with a baseline that ignores the day's weather, on 20 years that took no part in training. Each step lowers the main score, CRPS: a network in place of the baseline, a second architecture in place of the first, and a predicted distribution in place of a single value. The maps still lack the detail of real rain, and their heaviest rain is too weak.
 
 Every score and the numbered findings are in [`docs/results.md`](docs/results.md). The design and the rules the work followed are in [`docs/design.md`](docs/design.md).
 
@@ -36,7 +36,7 @@ More: [findings 14 to 21](docs/results.md#findings-the-two-bernoulli-gamma-netwo
 
 ![The CRPS of the five models, over the whole area and over land](docs/figures/crps.png)
 
-CRPS puts a single value and a distribution on one scale: for a single value it is the mean absolute error, and a distribution is rewarded for a spread that holds the truth. Each step lowers it, and predicting a distribution lowers it most.
+CRPS puts a single value and a distribution on one scale: for a single value it is the mean absolute error, and a distribution is rewarded for a spread that holds the truth. Climatology is scored as a distribution too: the rain of that calendar month's days in the training years. Each step lowers it, and predicting a distribution lowers it most.
 
 More: [the scores](docs/results.md#the-scores-in-short).
 
