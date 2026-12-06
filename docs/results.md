@@ -525,8 +525,8 @@ for seed in 0 1 2 3 4 5 6 7 8 9; do
     uv run python -m nzrain.train --model deepesd --kind bg --seed $seed
 done
 
-# Score the runs on the early-stopping years (the default period), then choose
-# the number of draws for the CRPS on those years (docs/crps_draws.md).
+# Score the runs on the early-stopping years (the default period), then check
+# the chosen number of draws for the CRPS on those years (docs/crps_draws.md).
 for seed in 0 1 2 3 4 5 6 7 8 9; do
     uv run python scripts/evaluate.py --run runs/deepesd-mse-p15-seed$seed
     uv run python scripts/evaluate.py --run runs/unet-mse-seed$seed

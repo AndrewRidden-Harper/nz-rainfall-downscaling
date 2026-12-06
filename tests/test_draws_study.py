@@ -139,7 +139,8 @@ def test_the_hand_written_section_quotes_only_numbers_from_the_tables_above():
     The section on the number of draws is written by hand, and the script
     keeps it when it writes the tables again. Every number with a decimal
     point in it must therefore be one that the part above it holds, so that
-    tables made from new runs cannot leave old numbers in the text.
+    tables made from new runs cannot leave old numbers in the text. The test
+    does not check that a number is quoted for the right row or column.
     """
     script = load_script()
     text = (SCRIPT.parents[1] / "docs" / "crps_draws.md").read_text()
