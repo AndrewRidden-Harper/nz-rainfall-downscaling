@@ -2,7 +2,7 @@
 
 A learning project: small PyTorch networks that turn coarse climate-model fields over New Zealand into daily rainfall on a grid of about 10 km, using the public CORDEX-ML-Bench data.
 
-I built it to get hands-on experience with deep learning on real data. Every part is meant to be small enough to read in full and explain.
+I built it with Claude Code, to get hands-on experience with deep learning on real data. Every part is meant to be small enough to read in full and explain.
 
 ## The question
 
@@ -181,17 +181,6 @@ This project's own:
 - **The rule for choosing settings**, and the comparisons made with it.
 - **The scoring**: CRPS against climatology, 10 runs of each network, intervals from resampling the test years, and the rule for when one model is said to do better than another.
 - **The checks** that explain single scores ([`docs/wet_bias_check.md`](docs/wet_bias_check.md), [`docs/spectrum_check.md`](docs/spectrum_check.md), [`docs/bias_map_check.md`](docs/bias_map_check.md)) and the loss study.
-
-## How I used Claude Code
-
-I built this project with Claude Code, to learn deep learning by working through a real problem.
-
-- **I set the question and the goals**, in the order they were built, and what was left out ([`docs/design.md`](docs/design.md)).
-- **I fixed the rules the work had to follow before the runs they govern.** The test years are scored once per final model. From the U-Net on, settings are chosen on the early-stopping years by a rule set before the comparison is run. The write-up reports what did not work and claims no more than the runs show.
-- **Claude Code wrote the code and the documents and ran the experiments under those rules.** I had it write tests with the code, usually before it; some tests were added afterwards in review.
-- **I had the code reviewed by separate Claude Code sessions**, and I had the numbers in the documents checked against the saved files.
-- **I made the decisions that changed the design or the claims.** Examples are the fifth model, the side study of losses and how far to compare with the benchmark paper. They are recorded in `docs/design.md` with their dates.
-- **I studied each part before release**: the data, the networks, the losses, the scores and the results.
 
 ## What comes next
 
