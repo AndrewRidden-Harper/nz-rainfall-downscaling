@@ -61,11 +61,53 @@ ROWS = [
     ("skill", "CRPS skill against climatology", 3),
     # The rows below exist only for models that predict a distribution.
     ("mae_median", "MAE of the distribution's median (mm/day)", 3),
-    ("crps_under_1mm", "Part of CRPS from amounts of 1 mm or less (mm/day)", 4),
+    (
+        "crps_under_1mm",
+        "CRPS minus the CRPS with observed amounts of 1 mm or less counted as none (mm/day)",
+        4,
+    ),
     ("crps_fair_gap", "CRPS estimate minus the fair estimate (mm/day)", 4),
     ("wet_prob", "Mean predicted probability of more than 1 mm", 4),
     ("wet_freq", "Share of days with more than 1 mm", 4),
     ("abs_bias_wet_prob", "Mean absolute difference of the two, cell by cell", 4),
+]
+
+# The scores that only a distribution has: the rows of `ROWS` after the skill.
+DISTRIBUTION_ONLY = (
+    "mae_median",
+    "crps_under_1mm",
+    "crps_fair_gap",
+    "wet_prob",
+    "wet_freq",
+    "abs_bias_wet_prob",
+)
+
+# For the tables of ``docs/results.md``: each model's name in the files and its
+# name for people, in the page's order.
+PAGE_TITLES = {
+    "climatology": "Climatology",
+    "deepesd-mse-p15": "DeepESD",
+    "unet-mse": "U-Net",
+    "unet-bg": "Bernoulli-gamma U-Net",
+    "deepesd-bg": "Bernoulli-gamma DeepESD",
+}
+
+# The two networks that predict a distribution. Each has a second entry in a
+# summary made with ``--draws``, named with ``-draws`` at the end.
+PAGE_DISTRIBUTIONS = ("unet-bg", "deepesd-bg")
+
+# The comparisons shown on the page, as (model, the model it is compared with):
+# every network with climatology, each larger or distribution network with the
+# one it differs from in one choice, and the two distribution networks.
+PAGE_COMPARISONS = [
+    ("deepesd-mse-p15", "climatology"),
+    ("unet-mse", "climatology"),
+    ("unet-mse", "deepesd-mse-p15"),
+    ("unet-bg", "climatology"),
+    ("unet-bg", "unet-mse"),
+    ("deepesd-bg", "climatology"),
+    ("deepesd-bg", "deepesd-mse-p15"),
+    ("deepesd-bg", "unet-bg"),
 ]
 
 
@@ -324,6 +366,96 @@ def differences_table(area: str, comparisons: dict) -> str:
         lines.append("| " + " | ".join(cells) + " |")
 
     return "\n".join(lines)
+
+
+def page_tables(summary: dict) -> dict[str, str]:
+    """Write the tables of ``docs/results.md`` from a saved summary.
+
+    The page shows the same numbers as the tables this script prints, with the
+    models under their names for people, a true minus sign, and the scores
+    that only a distribution has in tables of their own. The page's tables are
+    made here so that no number in them is typed by hand.
+
+    Parameters
+    ----------
+    summary : dict
+        A summary saved by this script with ``--draws`` for the five models of
+        `PAGE_TITLES`: its ``"models"``, ``"minus_baseline"`` and
+        ``"between_models"`` are used.
+
+    Returns
+    -------
+    dict of str to str
+        The tables, in the page's order. For each area (``domain``, then
+        ``land``): ``scores_<area>`` and ``differences_<area>``, the five
+        models on the scores every model has. Then ``distribution_<area>``:
+        the scores that only a distribution has. Then ``draws_<area>``: maps
+        of one random draw per cell, beside climatology's mean map, without
+        intervals.
+    """
+    models = summary["models"]
+
+    def chosen(titles: dict[str, str], scores: set[str], intervals: bool = True) -> dict:
+        """Pick models and scores, with the models under their names for people."""
+        return {
+            title: {
+                "n_runs": models[name]["n_runs"],
+                "summary": {
+                    area: {
+                        s: e if intervals else {**e, "ci": None}
+                        for s, e in models[name]["summary"][area].items()
+                        if s in scores
+                    }
+                    for area in AREAS
+                },
+            }
+            for name, title in titles.items()
+        }
+
+    # The scores of the main tables: every row of `ROWS` up to the skill.
+    main = {score for score, _, _ in ROWS} - set(DISTRIBUTION_ONLY)
+
+    # The comparisons of the page. One with climatology is saved under the
+    # model's name, and one between two networks under "<a> minus <b>".
+    comparisons = {}
+    for a, b in PAGE_COMPARISONS:
+        saved = (
+            summary["minus_baseline"][a]
+            if b == "climatology"
+            else summary["between_models"][f"{a} minus {b}"]
+        )
+        comparisons[f"{PAGE_TITLES[a]} minus {PAGE_TITLES[b]}"] = {
+            area: {s: e for s, e in saved[area].items() if s in main} for area in AREAS
+        }
+
+    # Climatology and the two networks that predict a distribution.
+    distributions = {name: PAGE_TITLES[name] for name in ("climatology", *PAGE_DISTRIBUTIONS)}
+
+    # Climatology's mean map, then the maps of single draws of the three.
+    draws = {"climatology": "Climatology: mean map"}
+    for name in ("climatology", *PAGE_DISTRIBUTIONS):
+        draws[f"{name}-draws"] = f"{PAGE_TITLES[name]}: one draw per cell"
+
+    tables = {}
+    for area in AREAS:
+        tables[f"scores_{area}"] = scores_table(area, "Climatology", chosen(PAGE_TITLES, main))
+        tables[f"differences_{area}"] = differences_table(area, comparisons)
+    for area in AREAS:
+        tables[f"distribution_{area}"] = scores_table(
+            area, "Climatology", chosen(distributions, set(DISTRIBUTION_ONLY))
+        )
+    for area in AREAS:
+        # Only the scores that a map of draws has: it has no CRPS. The intervals
+        # are left out: for a map of draws the resampled absolute biases lie
+        # above the score itself, so an interval would mislead.
+        of_draws = set(models["climatology-draws"]["summary"][area])
+        tables[f"draws_{area}"] = scores_table(
+            area, "Climatology: mean map", chosen(draws, of_draws, intervals=False)
+        )
+
+    # A hyphen before a digit is a minus sign. The hyphens of the rows of
+    # dashes and of names such as "U-Net" are left as they are.
+    return {name: re.sub(r"(?<=[ \[])-(?=\d)", "−", table) for name, table in tables.items()}
 
 
 def training_row(

@@ -4,6 +4,7 @@ They run on a few made-up numbers, without any data files.
 """
 
 import importlib.util
+import json
 from pathlib import Path
 from types import ModuleType
 
@@ -190,3 +191,23 @@ def test_table_layout(paper_form: ModuleType) -> None:
         "| 23.00 (1.41) | 75.0 (7.1) |"
     )
     assert len(lines) == 8
+
+
+def test_the_results_page_holds_the_table_of_the_saved_scores(paper_form: ModuleType) -> None:
+    """``docs/results.md`` shows the table made from the saved scores and the paper's values.
+
+    The table on the page is printed by the script, so that no number in it is
+    typed by hand; this keeps the page from drifting away from the saved file.
+    """
+    root = Path(__file__).parents[1]
+    paper = paper_form.read_paper_scores(root / "docs" / "paper_nz_scores.csv")
+    saved = json.loads((root / "runs" / "paper_form.json").read_text())
+
+    # Each model's values, one per run, as the table function takes them.
+    ours = {
+        name: {score: scores[score]["runs"] for score in paper_form.SCORES}
+        for name, scores in saved["models"].items()
+    }
+
+    page = (root / "docs" / "results.md").read_text()
+    assert paper_form.table(paper, ours) in page
