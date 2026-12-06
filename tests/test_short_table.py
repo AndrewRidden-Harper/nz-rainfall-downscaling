@@ -1,8 +1,9 @@
-"""Tests of the script that writes the README's table of test-year scores.
+"""Tests of the script that writes the short table of test-year scores.
 
-The first test runs on a few made-up numbers. The second reads the README and
-the saved summary of the real runs, and checks that the one holds the table
-made from the other, so that the README cannot drift from the saved numbers.
+The first test runs on a few made-up numbers. The second reads
+``docs/results.md`` and the saved summary of the real runs, and checks that the
+one holds the table made from the other, so that the page cannot drift from the
+saved numbers.
 """
 
 import importlib.util
@@ -13,20 +14,20 @@ from types import ModuleType
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "scripts" / "readme_table.py"
+SCRIPT = ROOT / "scripts" / "short_table.py"
 
 
 @pytest.fixture(scope="module")
-def readme_table() -> ModuleType:
+def short_table() -> ModuleType:
     """Load the script as a module, so that its functions can be called."""
-    spec = importlib.util.spec_from_file_location("readme_table", SCRIPT)
+    spec = importlib.util.spec_from_file_location("short_table", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-def made_up_summary(readme_table: ModuleType) -> dict:
+def made_up_summary(short_table: ModuleType) -> dict:
     """Give a summary with the layout of the saved one and easy numbers.
 
     Every model gets the same scores, except that the first has a wet bias and
@@ -34,7 +35,7 @@ def made_up_summary(readme_table: ModuleType) -> dict:
 
     Parameters
     ----------
-    readme_table : types.ModuleType
+    short_table : types.ModuleType
         The script, for its list of models.
 
     Returns
@@ -43,7 +44,7 @@ def made_up_summary(readme_table: ModuleType) -> dict:
         ``{"models": {name: {"summary": {area: {score: {"mean": value}}}}}}``.
     """
     models = {}
-    for i, (name, _) in enumerate(readme_table.MODELS):
+    for i, (name, _) in enumerate(short_table.MODELS):
         # One set of scores for the whole domain and one for land.
         domain = {
             "crps": {"mean": 1.2345},
@@ -60,12 +61,12 @@ def made_up_summary(readme_table: ModuleType) -> dict:
     return {"models": models}
 
 
-def test_table_formats_each_kind_of_number(readme_table: ModuleType) -> None:
-    """Signs, decimal places and the two areas come out as the README shows them."""
-    lines = readme_table.table(made_up_summary(readme_table)).splitlines()
+def test_table_formats_each_kind_of_number(short_table: ModuleType) -> None:
+    """Signs, decimal places and the two areas come out as the page shows them."""
+    lines = short_table.table(made_up_summary(short_table)).splitlines()
 
     # A heading row, a rule, and one row for each score.
-    assert len(lines) == 2 + len(readme_table.ROWS)
+    assert len(lines) == 2 + len(short_table.ROWS)
     assert lines[0].startswith("| Score | Climatology | DeepESD | U-Net |")
 
     # Each cell is "whole domain / land", to two decimal places.
@@ -85,8 +86,10 @@ def test_table_formats_each_kind_of_number(readme_table: ModuleType) -> None:
     assert "| 94.1 |" in ralsd and "/" not in ralsd.split("|", 2)[2]
 
 
-def test_readme_holds_the_table_of_the_saved_summary(readme_table: ModuleType) -> None:
-    """The README's table is the one made from ``runs/summary_test_hist.json``."""
+def test_the_results_page_holds_the_short_table_of_the_saved_summary(
+    short_table: ModuleType,
+) -> None:
+    """The page's short table is the one made from ``runs/summary_test_hist.json``."""
     summary = json.loads((ROOT / "runs" / "summary_test_hist.json").read_text())
-    readme = (ROOT / "README.md").read_text()
-    assert readme_table.table(summary) in readme
+    page = (ROOT / "docs" / "results.md").read_text()
+    assert short_table.table(summary) in page

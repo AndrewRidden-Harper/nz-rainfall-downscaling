@@ -133,6 +133,44 @@ The 16 × 16 input grid spans 30° (−55.5 to −25.5 latitude, 157.5 to 187.5 
 
 Exact channel widths and convolution-block design within the parameter budget; the softplus floor values; the clipping threshold; the number of random draws for CRPS (enough that the estimate's noise is small next to differences between models: 1,000, see `docs/crps_draws.md`); figure styling.
 
+## Runs, and what is saved
+
+- **What is saved.** Each run's settings, seed, Git commit, training curve and scores are under `runs/`. This is light record-keeping. The trained weights are not committed, so a run has to be trained before it can be scored.
+- **The saved runs are kept.** The training command refuses to train over a run that already has weights or scores, which is why the README's example carries a tag. To train a saved run again, remove its folder first.
+- **Linux tools.** `scripts/download_data.sh` uses `wget` and `md5sum`. Everything here was written and run under Ubuntu on WSL2.
+
+## How this relates to the benchmark paper
+
+- **A Bernoulli-gamma output is not this project's idea.** Three of the paper's models are trained with a Bernoulli-gamma loss: ParamUNET, DeepESD-IDL and ANN (its sect. 2.3.1). The paper describes ParamUNET and ANN as entered by the mean of their distributions.
+- **Scoring with CRPS is an addition made here.** The paper says its benchmark does not yet assess the spread or calibration of ensembles, and names CRPS among the tools that future releases should include (its sect. 4.4).
+- **Five scores are set beside the paper's New Zealand values** in one section of `docs/results.md`, "Beside the paper's New Zealand scores". On those five scores the four networks are roughly comparable with the paper's entries. A precise or detailed comparison is beyond the scope of this project.
+- **Nothing was submitted to the benchmark.**
+
+## What is reused, and what is this project's own
+
+Reused:
+
+- **The data**, under CC BY 4.0 (see Data, above).
+- **Two files of the benchmark's code repository**, [WCRP-CORDEX/ml-benchmark](https://github.com/WCRP-CORDEX/ml-benchmark), copied into `src/nzrain/benchmark/`, unchanged below an added notice. They compute RMSE, the biases, SDII, Rx1day and RALSD. The Wasserstein distance is computed here by sorting, and a test checks it against the benchmark's function. The files' MIT licence notice is in `LICENSES/ml-benchmark-MIT.txt`.
+- **DeepESD's layers**, which follow the network in that repository's training example and are rewritten here.
+- **The Bernoulli-gamma loss**, which follows Baño-Medina et al. (2020), after Cannon (2008).
+
+This project's own:
+
+- **The U-Net** and the step that lines its features up with the target grid (`docs/unet_alignment.md`).
+- **The training loop**, written by hand in plain PyTorch.
+- **The rule for choosing settings**, and the comparisons made with it.
+- **The scoring**: CRPS against climatology, 10 runs of each network, intervals from resampling the test years, and the rule for when one model is said to do better than another.
+- **The checks** that explain single scores (`docs/wet_bias_check.md`, `docs/spectrum_check.md`, `docs/bias_map_check.md`) and the loss study.
+
+## What comes next
+
+- **Calibration checks:** when the model says 30%, does it rain on 30% of such days?
+- **The warmer period, 2080 to 2099**, which the networks never saw in training.
+- **Several trained copies used together.**
+- **A small generative model**, for maps that have both the right amounts and the structure of rain.
+- **One experiment on the inputs:** scaling each variable with one mean and standard deviation for the whole grid, in place of one per grid point.
+
 ## References
 
 - Rampal et al. (2026), CORDEX-ML-Bench, arXiv 2606.29172.

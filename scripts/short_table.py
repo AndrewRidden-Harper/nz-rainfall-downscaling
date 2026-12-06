@@ -1,15 +1,15 @@
-"""Print the README's table of test-year scores from the saved summary.
+"""Print the short table of test-year scores from the saved summary.
 
-The README shows a handful of the scores of 1981 to 2000, one row per score
-and one column per model. This script makes that table from
+``docs/results.md`` opens with a handful of the scores of 1981 to 2000, one row
+per score and one column per model. This script makes that table from
 ``runs/summary_test_hist.json``, the file that ``scripts/summarise.py`` writes,
-so that no number in it is typed by hand. A test (``tests/test_readme.py``)
-checks that the README holds exactly the table printed here.
+so that no number in it is typed by hand. A test (``tests/test_short_table.py``)
+checks that the page holds exactly the table printed here.
 
 It trains nothing and scores nothing.
 
 Usage:
-    uv run python scripts/readme_table.py
+    uv run python scripts/short_table.py
 """
 
 import argparse
@@ -75,7 +75,7 @@ def show(value: float, places: int, signed: bool) -> str:
 
 
 def table(summary: dict) -> str:
-    """Make the Markdown table of the README from a summary of scores.
+    """Make the short Markdown table from a summary of scores.
 
     Each cell holds the mean over a model's runs: the whole domain first, then
     land only, separated by a slash. A score that exists for one area only
@@ -112,7 +112,7 @@ def table(summary: dict) -> str:
 
 def main() -> None:
     """Read the summary file and print the table."""
-    parser = argparse.ArgumentParser(description="Print the README's table of test-year scores.")
+    parser = argparse.ArgumentParser(description="Print the short table of test-year scores.")
     parser.add_argument("--summary", type=Path, default=Path("runs/summary_test_hist.json"))
     args = parser.parse_args()
 

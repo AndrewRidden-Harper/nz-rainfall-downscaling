@@ -2,6 +2,31 @@
 
 Every number here comes from the files under `runs/`; the commands that produced them are at the end. All of the data are simulated: the "true" rainfall is a regional climate model's, and the inputs are that model's own fields, coarsened.
 
+## The scores in short
+
+Scores on the 7,300 days of 1981 to 2000:
+
+| Score | Climatology | DeepESD | U-Net | Bernoulli-gamma DeepESD | Bernoulli-gamma U-Net |
+|---|---|---|---|---|---|
+| CRPS (mm/day) | 2.60 / 3.99 | 2.36 / 3.26 | 2.08 / 2.91 | 1.56 / 2.13 | 1.47 / 2.04 |
+| CRPS skill against climatology | 0.00 / 0.00 | 0.09 / 0.18 | 0.20 / 0.27 | 0.40 / 0.47 | 0.44 / 0.49 |
+| MAE (mm/day) | 4.26 / 6.44 | 2.36 / 3.26 | 2.08 / 2.91 | 2.15 / 2.99 | 2.01 / 2.83 |
+| RMSE (mm/day) | 7.92 / 10.88 | 5.24 / 6.57 | 5.06 / 6.29 | 5.46 / 6.76 | 5.15 / 6.48 |
+| Bias of mean rainfall (mm/day) | +0.07 / +0.12 | +0.19 / +0.25 | −0.03 / −0.03 | −0.20 / −0.20 | −0.20 / −0.31 |
+| Bias of the wettest day of the year, Rx1day (mm) | −67 / −83 | −26 / −29 | −20 / −22 | −31 / −33 | −22 / −26 |
+| RALSD (dB²), whole domain only | 189.0 | 18.5 | 73.4 | 46.7 | 89.6 |
+
+How to read the table:
+
+- **Two numbers in a cell:** the whole domain, which is 83% sea, then land only.
+- **Each network's number** is the mean of its 10 runs.
+- **Lower is better**, except for the skill. A bias is better the closer it is to zero: it is the prediction minus the truth, so a negative bias means too little rain.
+- **MAE and RMSE** are the mean absolute error and the root-mean-square error of a single predicted value.
+- **CRPS** scores a whole predicted distribution against the rain that fell. For a model that gives one value it equals the MAE.
+- **For a Bernoulli-gamma model**, every row except the two CRPS rows scores the mean of each cell's distribution.
+- **RALSD** compares the spatial detail of the maps with that of the truth.
+- **The full tables** are below, with the spread between runs and intervals from resampling the test years. `scripts/short_table.py` prints the table above from the saved scores, and `tests/test_short_table.py` checks that this page holds it.
+
 ## Rungs 1 to 3: climatology, DeepESD and the U-Net with two kinds of output, on 1981 to 2000
 
 ### What was compared
@@ -388,6 +413,32 @@ The squared-error networks are called "DeepESD" and "the U-Net" here. The rule f
 - **Calibration is checked by one average only** (finding 21).
 - **Why the means are drier than the built-in part explains** was not looked into.
 - **Nothing has been scored on 2080 to 2099.**
+
+### What didn't work, and the limitations
+
+What didn't work:
+
+- **On mean rainfall no network improves on climatology cell by cell.** Averaged over its 10 runs, no network has a smaller mean absolute bias of mean rainfall than climatology. Single runs, the mean map of a network's runs, and the U-Net's bias averaged over the area can be closer (finding 3, the bias rows of the full tables, `docs/bias_map_check.md`).
+- **Every network's single-value map makes the wettest day of the year too weak**, by 20 to 31 mm over the domain (findings 4, 11 and 19).
+- **The mean of each Bernoulli-gamma model's distributions is too dry**, by about 0.2 mm/day over the domain. Part of that is built in: an amount of 1 mm or less counts as none (finding 18).
+- **The Bernoulli-gamma models have a higher RMSE than the same networks trained on squared error** (finding 17).
+- **The maps lack the detail of real rain.** The two U-Nets' maps are too smooth, and the mean of the Bernoulli-gamma DeepESD's distributions is speckled from cell to cell (findings 12 and 20).
+- **A map of random draws is not a rain field.** The distributions hold the heavy rain cell by cell, but each cell is drawn on its own. A drawn map is therefore speckled: neighbouring cells do not vary together as they do in real rain (finding 19).
+- **DeepESD's first runs stopped too early.** They used a patience of 5. The network was trained again with 15, and both sets are reported ("The first DeepESD runs, with patience 5", below).
+- **The Bernoulli-gamma DeepESD often gave the same output every day at higher learning rates**: in 10 of the 15 runs of its comparison at 1e-3 and above (`docs/deepesd_bg_sweep.md`). Why was not looked into.
+- **The U-Net's runs disagree with each other more than DeepESD's** on the heavy-rain, distribution and spectrum scores: SDII, Rx1day, the Wasserstein distance and RALSD (finding 13).
+- **One of the benchmark paper's scores could not be rebuilt.** The histogram distance (LHD) did not agree with the paper's figure, so it is left out of the comparison.
+
+Limitations:
+
+- **The "perfect" set-up only.** The inputs are the regional model's own fields, coarsened. Nothing here was run on a global model's fields.
+- **One regional climate model, one region, one variable.**
+- **Each cell is predicted separately.** A distribution is given for every cell, and nothing says how neighbouring cells or neighbouring days vary together. So no map drawn from the distributions is a realistic rain field.
+- **Small networks**, chosen so that all of the code can be read.
+- **The test-period rain was public here.** Each final model was scored on it once, after its settings were fixed on other years. The exceptions, none of which chose anything, are listed in `docs/design.md` ("Scored once").
+- **Calibration is checked by one average only.**
+- **Nothing is scored on the warmer period, 2080 to 2099**, so nothing here says how these models behave in a changed climate.
+- **The intervals describe one source of uncertainty**, the choice of test years, for one simulation.
 
 ### What the choice of settings can and cannot explain
 
