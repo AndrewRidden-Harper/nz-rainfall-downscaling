@@ -6,6 +6,7 @@ can be worked out by hand.
 """
 
 import importlib.util
+import re
 from pathlib import Path
 from types import ModuleType
 
@@ -130,3 +131,25 @@ def test_the_script_falls_back_to_the_processor(has_card, expected, monkeypatch)
 
     assert script.parse_args(["--runs", "runs/x"]).device == expected
     assert script.parse_args(["--runs", "runs/x", "--device", "cpu"]).device == "cpu"
+
+
+def test_the_hand_written_section_quotes_only_numbers_from_the_tables_above():
+    """Check the document's last section against the tables it reads.
+
+    The section on the number of draws is written by hand, and the script
+    keeps it when it writes the tables again. Every number with a decimal
+    point in it must therefore be one that the part above it holds, so that
+    tables made from new runs cannot leave old numbers in the text.
+    """
+    script = load_script()
+    text = (SCRIPT.parents[1] / "docs" / "crps_draws.md").read_text()
+
+    # Split the document where the hand-written section starts.
+    kept = script.kept_section(text)
+    assert kept, "the document has no hand-written section"
+    tables = text[: text.index(kept)]
+
+    # The numbers with a decimal point in each part.
+    quoted = set(re.findall(r"\d+\.\d+", kept))
+    printed = set(re.findall(r"\d+\.\d+", tables))
+    assert quoted - printed == set()
