@@ -91,7 +91,7 @@ This section is written by hand; `scripts/settings_sweep.py report` keeps it whe
 - The lowest mean is at learning rate 3e-3 with patience 30: 0.2516, against 0.2519 at 3e-4 and 0.2524 at 1e-3.
 - **The comparison does not tell the three learning rates apart.** The differences (0.0002 and 0.0007) are far smaller than the spread between seeds (0.0017 to 0.0047). No run failed at any setting, so the second part of the rule has no failed run to steer away from, and the first part decides.
 - At 3e-3, a patience of 15 gives 0.2531, which is 0.0014 above patience 30, about a third of the spread between seeds. That is not a tie, so the patience is 30.
-- 3e-3 has the widest spread between seeds of the three (0.0047, against 0.0018 and 0.0017) and the longest runs (70 to 119 epochs). With the Bernoulli-gamma output a run of this network failed at 3e-3 after five had worked (`docs/unet_bg_sweep.md`). If one of the study's five runs fails, the rule is applied again and the write-up says so.
+- 3e-3 has the widest spread between seeds of the three (0.0047, against 0.0018 and 0.0017) and the longest runs (70 to 119 epochs). If one of the study's five runs fails, the rule is applied again and the write-up says so.
 - The five runs of the study are trained again at this setting, because the comparison keeps no networks. Training on the graphics card is not exactly repeatable, so they are not the comparison's five runs.
 
 **The choice and the loss are not independent.** The setting was chosen for giving a low loss on 1979 to 1980, and the lowest value of each run is picked from many epochs measured on those same two years, so a loss on those years flatters the network a little. The test years played no part, and the runs of this study are not scored on them.

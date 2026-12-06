@@ -53,7 +53,7 @@ uv run python scripts/evaluate.py --run runs/unet-bg-mine-seed0
 - **What is saved.** Each run's settings, seed, Git commit, training curve and scores are under `runs/`. This is light record-keeping. The trained weights are not committed, so a run has to be trained before it can be scored.
 - **The test years.** `scripts/evaluate.py` refuses to score 1981 to 2000 unless `--final` is given, because those years are scored once per final model.
 - **The saved runs are kept.** The training command refuses to train over a run that already has weights or scores, which is why the example carries a tag. To train a saved run again, remove its folder first.
-- **Without a graphics card** the same commands run on the processor. On the processor timed below the example run would take roughly 40 minutes (about 40 passes of about a minute each), against about a minute and a half on the card.
+- **Without a graphics card** the same commands run on the processor. On the processor timed below the example run would take roughly 35 minutes (about 35 passes of about a minute each), against about a minute and a half on the card.
 - **Linux tools.** `scripts/download_data.sh` uses `wget` and `md5sum`. Everything here was written and run under Ubuntu on WSL2.
 - **The commands behind the scores** are listed at the end of each section of [`docs/results.md`](docs/results.md). Each other document names the script that produced it.
 - **Not exactly repeatable.** On the graphics card the same seed does not give exactly the same run twice ([`docs/lr_sweep.md`](docs/lr_sweep.md)), so new runs give slightly different numbers.
@@ -97,9 +97,9 @@ What the runs show (finding numbers refer to `docs/results.md`):
 
 - **Day by day, every network is much closer to the truth than climatology** (the MAE and RMSE rows; finding 1).
 - **Trained on squared error, the U-Net does better than DeepESD on the day-to-day scores** (findings 7 and 8).
-- **Predicting a distribution lowers the CRPS of both networks, by 29% to 35%** (finding 24). For the U-Net most of that gain comes from predicting a spread at all, and little from a better single value (finding 15). For DeepESD about a third comes from a better single value (finding 24).
-- **With the distribution output the two networks are close.** The U-Net still does better on CRPS, over land only narrowly (finding 25).
-- **The predicted chance of a wet day is about right on average** (findings 20 and 30). That is one average and not a check of calibration.
+- **Predicting a distribution lowers the CRPS of both networks**: from 2.08 to 1.47 mm/day for the U-Net and from 2.36 to 1.56 for DeepESD, over the domain (finding 14). For the U-Net most of that gain comes from predicting a spread at all, and little from a better single value (finding 15).
+- **With the distribution output the U-Net still does better than DeepESD on CRPS**, by less than with squared error (finding 16).
+- **The predicted chance of a wet day is about right on average** (finding 21). That is one average and not a check of calibration.
 
 ![One day of the test period: the inputs, the rain that fell, and the five predictions](docs/figures/example_day_1981_2000_1983-01-23_five.png)
 
@@ -111,11 +111,10 @@ The same day from one Bernoulli-gamma U-Net run. The last panel is one random dr
 
 ![Maps over land of the bias of mean rainfall and of RMSE, 1981 to 2000, for climatology and one run of each of the four networks](docs/figures/score_maps_1981_2000_five.png)
 
-Bias of mean rainfall (top) and RMSE (bottom) at each land cell, for climatology and the run from seed 0 of each network. One run's pattern is not the network's. The U-Net run shown is the driest of its ten over high ground (finding 10). Each of the two Bernoulli-gamma runs shown is the driest of its ten over land (finding 17 for the U-Net; the runs' saved scores for DeepESD).
+Bias of mean rainfall (top) and RMSE (bottom) at each land cell, for climatology and the run from seed 0 of each network. One run's pattern is not the network's. The U-Net run shown is the driest of its ten over high ground (finding 10).
 
-Three smaller studies are written up beside the main results:
+Two smaller studies are written up beside the main results:
 
-- **A second set of Bernoulli-gamma U-Net runs** at the other learning rate the rule could have given. By the written rule it is no different from the first set on any score (`docs/results.md`, "The Bernoulli-gamma U-Net at learning rate 1e-3").
 - **The U-Net under three losses**, scored on 1979 to 1980 only ([`docs/loss_study.md`](docs/loss_study.md)). Each of squared error and absolute error is lowest on the score it aims at, and no loss is best on every score.
 - **Five scores beside the benchmark paper's New Zealand values** (see "How this relates to the benchmark paper" below).
 
@@ -138,14 +137,13 @@ One epoch of training (one pass through the 6,570 fitting days, followed by scor
 ## What didn't work
 
 - **On mean rainfall no network improves on climatology cell by cell.** Averaged over its 10 runs, no network has a smaller mean absolute bias of mean rainfall than climatology. Single runs, the mean map of a network's runs, and the U-Net's bias averaged over the area can be closer (finding 3, the bias rows of the full tables, [`docs/bias_map_check.md`](docs/bias_map_check.md)).
-- **Every network's single-value map makes the wettest day of the year too weak**, by 20 to 31 mm over the domain (findings 4, 11, 18 and 28).
-- **The mean of each Bernoulli-gamma model's distributions is too dry**, by about 0.2 mm/day over the domain. Part of that is built in: an amount of 1 mm or less counts as none (findings 17 and 27).
-- **The Bernoulli-gamma models have a higher RMSE than the same networks trained on squared error** (findings 16 and 26).
-- **The maps lack the detail of real rain.** The two U-Nets' maps are too smooth, and the mean of the Bernoulli-gamma DeepESD's distributions is speckled from cell to cell (findings 12 and 29).
+- **Every network's single-value map makes the wettest day of the year too weak**, by 20 to 31 mm over the domain (findings 4, 11 and 19).
+- **The mean of each Bernoulli-gamma model's distributions is too dry**, by about 0.2 mm/day over the domain. Part of that is built in: an amount of 1 mm or less counts as none (finding 18).
+- **The Bernoulli-gamma models have a higher RMSE than the same networks trained on squared error** (finding 17).
+- **The maps lack the detail of real rain.** The two U-Nets' maps are too smooth, and the mean of the Bernoulli-gamma DeepESD's distributions is speckled from cell to cell (findings 12 and 20).
 - **A map of random draws is not a rain field.** The distributions hold the heavy rain cell by cell, but each cell is drawn on its own. A drawn map is therefore speckled: neighbouring cells do not vary together as they do in real rain (finding 19).
 - **DeepESD's first runs stopped too early.** They used a patience of 5. The network was trained again with 15, and both sets are reported (`docs/results.md`, "The first DeepESD runs, with patience 5").
-- **The first setting of the Bernoulli-gamma U-Net failed in one run of ten.** That run predicts the same distribution every day. The learning rate was lowered by the rule set beforehand ([`docs/unet_bg_sweep.md`](docs/unet_bg_sweep.md)).
-- **The Bernoulli-gamma DeepESD often failed in the same way at higher learning rates**: in 10 of the 15 runs of its comparison at 1e-3 and above ([`docs/deepesd_bg_sweep.md`](docs/deepesd_bg_sweep.md)). Why was not looked into.
+- **The Bernoulli-gamma DeepESD often gave the same output every day at higher learning rates**: in 10 of the 15 runs of its comparison at 1e-3 and above ([`docs/deepesd_bg_sweep.md`](docs/deepesd_bg_sweep.md)). Why was not looked into.
 - **The U-Net's runs disagree with each other more than DeepESD's** on the heavy-rain, distribution and spectrum scores: SDII, Rx1day, the Wasserstein distance and RALSD (finding 13).
 - **One of the benchmark paper's scores could not be rebuilt.** The histogram distance (LHD) did not agree with the paper's figure, so it is left out of the comparison.
 
@@ -192,7 +190,7 @@ I built this project with Claude Code, to learn deep learning by working through
 - **I fixed the rules the work had to follow before the runs they govern.** The test years are scored once per final model. From the U-Net on, settings are chosen on the early-stopping years by a rule set before the comparison is run. The write-up reports what did not work and claims no more than the runs show.
 - **Claude Code wrote the code and the documents and ran the experiments under those rules.** I had it write tests with the code, usually before it; some tests were added afterwards in review.
 - **I had the code reviewed by separate Claude Code sessions**, and I had the numbers in the documents checked against the saved files.
-- **I made the decisions that changed the design or the claims.** Examples are the second set of runs at the other learning rate, the fifth model and how far to compare with the benchmark paper. They are recorded in `docs/design.md` with their dates.
+- **I made the decisions that changed the design or the claims.** Examples are the fifth model, the side study of losses and how far to compare with the benchmark paper. They are recorded in `docs/design.md` with their dates.
 - **I studied each part before release**: the data, the networks, the losses, the scores and the results.
 
 ## What comes next

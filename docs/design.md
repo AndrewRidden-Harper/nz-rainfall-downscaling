@@ -3,7 +3,7 @@
 Status: agreed 4 December 2026. Changes to this design are recorded here, with the reason.
 
 - 4 December 2026, after the first look at the data: the U-Net's first decoder step resamples onto the target area, because the input grid covers a larger area than the target; data facts settled (units, calendar, no missing values).
-- 5 December 2026: DeepESD's patience raised from 5 to 15 and the network trained again (Training); a fifth model, DeepESD with the Bernoulli-gamma output (Models); a second final set of Bernoulli-gamma U-Net runs, extra scores in the form of the benchmark paper's, and a rerun of scorings to check that they are reproduced (Evaluation); a side study of two more losses (Losses).
+- 5 December 2026: DeepESD's patience raised from 5 to 15 and the network trained again (Training); a fifth model, DeepESD with the Bernoulli-gamma output (Models); extra scores in the form of the benchmark paper's and a rerun of scorings to check that they are reproduced (Evaluation); a side study of two more losses (Losses).
 
 ## Question and purpose
 
