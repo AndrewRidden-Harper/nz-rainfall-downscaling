@@ -1,7 +1,7 @@
 [project]
 name = "nzrain"
 version = "0.1.0"
-description = "Downscaling daily rainfall over New Zealand with a small PyTorch model (a learning project)"
+description = "Downscaling daily rainfall over New Zealand with a small PyTorch model"
 authors = [
     { name = "Andrew Ridden-Harper", email = "52001209+AndrewRidden-Harper@users.noreply.github.com" }
 ]
