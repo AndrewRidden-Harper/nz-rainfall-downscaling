@@ -474,6 +474,36 @@ def monthly_bg_nll(fit: Period, val: Period) -> float:
     return bernoulli_gamma_nll(params, val.y).item()
 
 
+def read_results(path: Path) -> dict:
+    """Read a results file, waiting while a copy of this script is writing it.
+
+    Parameters
+    ----------
+    path : pathlib.Path
+        The results file. It must exist.
+
+    Returns
+    -------
+    dict
+        The file's content: the runs under ``"runs"``, with the session's
+        facts beside them. A file that is still empty gives no runs.
+
+    Notes
+    -----
+    A copy of this script that saves a run empties the file and writes it
+    back (`add_run`). A read made at that moment would find the file empty or
+    half written. So the file is read under a shared lock: any number of
+    copies may read at once, and each waits while one is writing.
+    """
+    with path.open() as f:
+        # Wait here if another copy is writing. The lock is released when the
+        # file is closed at the end of this block.
+        fcntl.flock(f, fcntl.LOCK_SH)
+        text = f.read()
+
+    return json.loads(text) if text else {"runs": []}
+
+
 def saved_runs(path: Path) -> list[dict]:
     """Read the runs that a results file already holds.
 
@@ -486,24 +516,8 @@ def saved_runs(path: Path) -> list[dict]:
     -------
     list of dict
         The runs in the file, or an empty list if there is no file.
-
-    Notes
-    -----
-    A copy of this script that saves a run empties the file and writes it
-    back (`add_run`). A read made at that moment would find the file empty or
-    half written. So the file is read under a shared lock: any number of
-    copies may read at once, and each waits while one is writing.
     """
-    if not path.exists():
-        return []
-
-    with path.open() as f:
-        # Wait here if another copy is writing. The lock is released when the
-        # file is closed at the end of this block.
-        fcntl.flock(f, fcntl.LOCK_SH)
-        text = f.read()
-
-    return json.loads(text)["runs"] if text else []
+    return read_results(path)["runs"] if path.exists() else []
 
 
 def check_same_experiment(runs: list[dict], model: str, kind: str, max_epochs: int) -> None:
@@ -1227,7 +1241,8 @@ def write_report(args: argparse.Namespace) -> None:
     args : argparse.Namespace
         The ``report`` step's options: ``results``, ``final_runs`` and ``out``.
     """
-    all_results = [json.loads(path.read_text()) for path in args.results]
+    # The comparison may still be running: wait for any run that is being saved.
+    all_results = [read_results(path) for path in args.results]
     final_runs = [read_final_run(folder) for folder in args.final_runs]
     report = sweep_report(all_results, final_runs)
 

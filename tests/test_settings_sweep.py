@@ -518,3 +518,44 @@ def test_a_run_of_another_comparison_is_not_taken_for_one_already_done(tmp_path,
     )
     with pytest.raises(SystemExit, match="another comparison"):
         script.run_sweep(args)
+
+
+def test_the_report_waits_while_a_run_is_being_saved(tmp_path):
+    """Check that the report step does not read a file in the middle of a save.
+
+    The report may be asked for while a comparison is still running. A copy
+    that saves a run empties the results file and writes it back, holding the
+    file's lock. A report that read the file at that moment would find it
+    empty and stop with an error. So the report waits for the lock too.
+    """
+    script = load_script()
+    path = tmp_path / "unet.json"
+    out = tmp_path / "report.md"
+    path.write_text(json.dumps(made_up_results([made_up_run(0, 5, [3.0, 2.0])])))
+    text = path.read_text()
+
+    # Set when the writer below has emptied the file and still holds the lock.
+    emptied = threading.Event()
+
+    def rewrite() -> None:
+        """Empty the file under its lock, wait, and write the content back."""
+        with path.open("a+") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            f.seek(0)
+            f.truncate()
+            emptied.set()
+            time.sleep(0.3)
+            f.write(text)
+
+    writer = threading.Thread(target=rewrite)
+    writer.start()
+
+    # Ask for the report while the file is empty and locked.
+    emptied.wait()
+    try:
+        script.write_report(argparse.Namespace(results=[path], final_runs=[], out=out))
+    finally:
+        writer.join()
+
+    # The report waited for the writer, and was written.
+    assert out.exists()
