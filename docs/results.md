@@ -523,6 +523,7 @@ uv run python scripts/figures.py --period test_hist --suffix five \
     --runs runs/deepesd-mse-p15-seed0 runs/unet-mse-seed0 runs/unet-bg-seed0 \
     runs/deepesd-bg-seed0 --distribution-run runs/deepesd-bg-seed0
 uv run python scripts/task_figure.py --run runs/unet-bg-seed0 --period test_hist
+uv run python scripts/readme_figures.py --run runs/unet-bg-seed0
 ```
 
 Training on the graphics card is not exactly repeatable, so a new set of runs will give slightly different numbers. Each run's settings, training curve and scores are in `runs/<name>/`, and `runs/summary_test_hist.json` holds every number in the tables together with each run's own score.
