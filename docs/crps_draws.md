@@ -19,7 +19,7 @@ The estimate has two kinds of error:
   the estimator removes this error on average. The two forms differ by the spread
   term of the CRPS divided by N - 1, which is computed here from the same draws.
 
-## One run (unet-bg-lr3e4-seed0): noise and error by number of draws
+## One run (unet-bg-seed0): noise and error by number of draws
 
 Each row is one number of draws, with 5 seeds (seeds 0 to 4). CRPS is the mean
 over the seeds of the estimate, in mm/day. "Too high by" is the estimate minus the
@@ -28,13 +28,13 @@ The time is for one estimate on the 730 days.
 
 | Draws | CRPS, domain | SD over seeds | Too high by | Fair estimate | CRPS, land | SD over seeds | Too high by | Fair estimate | Seconds |
 |---|---|---|---|---|---|---|---|---|---|
-| 10 | 1.6208 | 0.00027 | 0.1280 (7.90%) | 1.4928 | 2.2703 | 0.00064 | 0.1766 (7.78%) | 2.0937 | 0.1 |
-| 25 | 1.5440 | 0.00015 | 0.0512 (3.32%) | 1.4928 | 2.1646 | 0.00031 | 0.0707 (3.26%) | 2.0939 | 0.1 |
-| 50 | 1.5185 | 0.00007 | 0.0256 (1.69%) | 1.4929 | 2.1295 | 0.00029 | 0.0353 (1.66%) | 2.0942 | 0.3 |
-| 100 | 1.5056 | 0.00013 | 0.0128 (0.85%) | 1.4928 | 2.1118 | 0.00019 | 0.0177 (0.84%) | 2.0941 | 0.5 |
-| 200 | 1.4992 | 0.00006 | 0.0064 (0.43%) | 1.4928 | 2.1028 | 0.00023 | 0.0088 (0.42%) | 2.0940 | 1.3 |
-| 500 | 1.4954 | 0.00004 | 0.0026 (0.17%) | 1.4929 | 2.0976 | 0.00010 | 0.0035 (0.17%) | 2.0940 | 2.5 |
-| 1000 | 1.4941 | 0.00003 | 0.0013 (0.09%) | 1.4928 | 2.0958 | 0.00010 | 0.0018 (0.08%) | 2.0940 | 4.7 |
+| 10 | 1.6009 | 0.00021 | 0.1325 (8.28%) | 1.4684 | 2.1761 | 0.00071 | 0.1906 (8.76%) | 1.9855 | 0.1 |
+| 25 | 1.5215 | 0.00017 | 0.0530 (3.48%) | 1.4685 | 2.0621 | 0.00036 | 0.0763 (3.70%) | 1.9858 | 0.1 |
+| 50 | 1.4952 | 0.00007 | 0.0265 (1.77%) | 1.4687 | 2.0241 | 0.00019 | 0.0381 (1.88%) | 1.9859 | 0.3 |
+| 100 | 1.4818 | 0.00011 | 0.0133 (0.89%) | 1.4686 | 2.0049 | 0.00020 | 0.0191 (0.95%) | 1.9858 | 0.5 |
+| 200 | 1.4752 | 0.00003 | 0.0066 (0.45%) | 1.4686 | 1.9954 | 0.00015 | 0.0095 (0.48%) | 1.9859 | 1.4 |
+| 500 | 1.4713 | 0.00004 | 0.0027 (0.18%) | 1.4686 | 1.9897 | 0.00014 | 0.0038 (0.19%) | 1.9859 | 2.6 |
+| 1000 | 1.4699 | 0.00002 | 0.0013 (0.09%) | 1.4686 | 1.9877 | 0.00004 | 0.0019 (0.10%) | 1.9858 | 4.9 |
 
 ## All 10 runs: the estimate beside the spread between runs
 
@@ -45,11 +45,11 @@ which is the smallest difference between models that the scores are used to show
 
 | Draws | CRPS, domain: mean over runs | SD over runs | Fair estimate | CRPS, land: mean over runs | SD over runs | Fair estimate |
 |---|---|---|---|---|---|---|
-| 50 | 1.4999 | 0.0095 | 1.4730 | 2.0482 | 0.0361 | 2.0101 |
-| 100 | 1.4862 | 0.0094 | 1.4728 | 2.0285 | 0.0364 | 2.0095 |
-| 200 | 1.4795 | 0.0094 | 1.4728 | 2.0189 | 0.0366 | 2.0094 |
-| 500 | 1.4756 | 0.0095 | 1.4729 | 2.0133 | 0.0367 | 2.0095 |
-| 1000 | 1.4742 | 0.0094 | 1.4728 | 2.0114 | 0.0367 | 2.0095 |
+| 50 | 1.4881 | 0.0088 | 1.4618 | 2.0117 | 0.0205 | 1.9748 |
+| 100 | 1.4746 | 0.0086 | 1.4615 | 1.9927 | 0.0204 | 1.9743 |
+| 200 | 1.4681 | 0.0086 | 1.4615 | 1.9834 | 0.0204 | 1.9742 |
+| 500 | 1.4642 | 0.0085 | 1.4616 | 1.9779 | 0.0203 | 1.9743 |
+| 1000 | 1.4628 | 0.0085 | 1.4615 | 1.9761 | 0.0203 | 1.9743 |
 
 ## What the errors are compared with
 
@@ -65,7 +65,7 @@ The skill score is 1 minus a model's CRPS divided by climatology's, so an error 
 
 - Device: NVIDIA GeForce RTX 5080; PyTorch 2.15.0+cu132
 - Peak card memory: 4.19 GB
-- Code at commit `28b7fddd08902eb76abff605fa054e5cd4ad1bbf`
+- Code at commit `81ded2303aa1280b3f5ee3b20ecc37692a021d7b`
 
 ## Number of draws chosen
 
