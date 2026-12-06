@@ -28,7 +28,7 @@ from nzrain.climatology import fit_climatology
 from nzrain.data import Period, load_training_split
 from nzrain.models import DeepESD, predict_rain
 from nzrain.runs import git_commit
-from nzrain.train import TrainConfig, train
+from nzrain.train import TrainConfig, default_device, train
 
 # The learning rates to compare, each 3 or so times the one before.
 LEARNING_RATES = [1e-4, 3e-4, 1e-3, 3e-3, 1e-2]
@@ -96,7 +96,7 @@ def output_check(model: DeepESD, x: torch.Tensor) -> tuple[float, float]:
     return active_share, spread_between_days
 
 
-def train_once(lr: float, seed: int, fit: Period, val: Period) -> dict:
+def train_once(lr: float, seed: int, fit: Period, val: Period, device: str) -> dict:
     """Train DeepESD once and summarise the run.
 
     Parameters
@@ -109,6 +109,8 @@ def train_once(lr: float, seed: int, fit: Period, val: Period) -> dict:
         The fitting years, with scaled inputs.
     val : Period
         The early-stopping years, with scaled inputs.
+    device : str
+        Where to train: ``"cuda"`` (the graphics card) or ``"cpu"``.
 
     Returns
     -------
@@ -123,7 +125,13 @@ def train_once(lr: float, seed: int, fit: Period, val: Period) -> dict:
 
     # The run's settings. Only the learning rate and the seed vary between runs.
     cfg = TrainConfig(
-        model="deepesd", kind="mse", lr=lr, max_epochs=MAX_EPOCHS, patience=PATIENCE, seed=seed
+        model="deepesd",
+        kind="mse",
+        lr=lr,
+        max_epochs=MAX_EPOCHS,
+        patience=PATIENCE,
+        seed=seed,
+        device=device,
     )
 
     # Train, timing the whole run. DeepESD does not use the terrain.
@@ -329,6 +337,11 @@ def main() -> None:
         "--data-dir", type=Path, default=Path.home() / "data/cordex-ml-bench/NZ_domain"
     )
     parser.add_argument("--out", type=Path, default=Path("docs/lr_sweep.md"))
+    parser.add_argument(
+        "--device",
+        default=default_device(),
+        help="cuda or cpu (default: the graphics card if there is one, else the processor)",
+    )
     args = parser.parse_args()
 
     # Note the code's version now, before the long run, for the record.
@@ -341,14 +354,14 @@ def main() -> None:
     rows = []
     for lr in LEARNING_RATES:
         for seed in SEEDS:
-            rows.append(train_once(lr, seed, fit, val))
+            rows.append(train_once(lr, seed, fit, val, args.device))
             print(f"RUN {rows[-1]}")
 
     # The repeat test. The comparison has already run this setting once; run it
     # again until there are `REPEAT_TIMES` results.
     repeats = [r for r in rows if r["lr"] == REPEAT_LR and r["seed"] == REPEAT_SEED]
     while len(repeats) < REPEAT_TIMES:
-        repeats.append(train_once(REPEAT_LR, REPEAT_SEED, fit, val))
+        repeats.append(train_once(REPEAT_LR, REPEAT_SEED, fit, val, args.device))
         print(f"REPEAT {repeats[-1]}")
 
     # Write the document, show it and save it.
