@@ -1,0 +1,13 @@
+{
+  "model": "deepesd",
+  "kind": "bg",
+  "lr": 0.0001,
+  "batch_size": 32,
+  "max_epochs": 300,
+  "patience": 30,
+  "clip_norm": 1.0,
+  "seed": 3,
+  "device": "cuda",
+  "git_commit": "81ded2303aa1280b3f5ee3b20ecc37692a021d7b",
+  "torch_version": "2.15.0+cu132"
+}
