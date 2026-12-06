@@ -1,6 +1,6 @@
 """Draw the figures of the README's sections.
 
-Four figures are written, as PNG files:
+Five figures are written, as PNG files:
 
 - ``baseline.png``: the rain that fell on three days of one month (the driest,
   the median and the wettest, by mean rain over land), and beside them the one
@@ -15,10 +15,13 @@ Four figures are written, as PNG files:
   the rain that fell. The day is the month's median day unless one is named.
 - ``crps.png``: the mean CRPS of the five models on the test years, read from
   the summary that ``scripts/summarise.py`` saved.
+- ``shortfall.png``: the month's wettest day close up, the rain that fell
+  beside the mean of the same run's distributions, and by how much each model
+  makes the wettest day of the year too weak, from the same summary.
 
-Nothing is trained and nothing is scored. For ``distribution.png`` the network
-is run on one day of the test years, which is done only for a run that was
-already scored on them (see `check_run`).
+Nothing is trained and nothing is scored. For ``distribution.png`` and
+``shortfall.png`` the network is run on one day of the test years each, which
+is done only for a run that was already scored on them (see `check_run`).
 
 Usage:
     uv run python scripts/readme_figures.py --run runs/unet-bg-seed0
@@ -46,7 +49,7 @@ from scipy.stats import gamma
 
 from nzrain.data import FILES, TIME_CODER, load_static
 from nzrain.evaluate import load_evaluation_period
-from nzrain.losses import bg_quantile
+from nzrain.losses import bg_mean, bg_quantile
 from nzrain.models import Kind, build_model
 
 # Colours for text and lines, the rainfall classes in mm/day with one blue for
@@ -101,6 +104,16 @@ GROUPS = [
 
 # The two areas of the chart: the name in the summary file and the name for people.
 AREAS = [("domain", "Whole area"), ("land", "Land only")]
+
+# The headings of the same three groups in the chart of the wettest day of the
+# year. That score is of a single map, which for a network that predicts a
+# distribution is the mean of each cell's distribution.
+SHORTFALL_HEADINGS = ["Ignores the weather", "One value per cell", "A distribution's mean"]
+
+# The part of the map that is shown close up, as west, east, south and north
+# in degrees: the middle of the country, from the Southern Alps to the central
+# North Island.
+WINDOW = (170.6, 176.6, -43.3, -38.9)
 
 # The diagram's two rows (the architectures) and two columns (what is predicted
 # for each cell). Each has the name the package builds it by, a heading and a
@@ -218,6 +231,34 @@ class DistributionDay:
     land: np.ndarray
 
 
+@dataclass
+class CloseUp:
+    """One day as it fell and as one map predicts it, to be shown close up.
+
+    Attributes
+    ----------
+    date_text : str
+        The day, such as ``"23 January 1983"``.
+    truth : numpy.ndarray, shape (H, W)
+        The rain that fell, in mm.
+    prediction : numpy.ndarray, shape (H, W)
+        The predicted rain, in mm: the mean of each cell's distribution.
+    lat : numpy.ndarray, shape (H,)
+        Latitudes of the cell centres.
+    lon : numpy.ndarray, shape (W,)
+        Longitudes of the cell centres.
+    land : numpy.ndarray of bool, shape (H, W)
+        True for land cells.
+    """
+
+    date_text: str
+    truth: np.ndarray
+    prediction: np.ndarray
+    lat: np.ndarray
+    lon: np.ndarray
+    land: np.ndarray
+
+
 def pick_days(
     dates: list, rain: np.ndarray, land: np.ndarray, year: int, month: int
 ) -> list[tuple[int, str]]:
@@ -284,8 +325,10 @@ def nearest_row(lat: np.ndarray, wanted: float) -> int:
     return int(np.argmin(np.abs(lat - wanted)))
 
 
-def chart_groups(summary: dict, area: str) -> list[tuple[str, str, list[tuple[str, float]]]]:
-    """Give the chart's rows for one area: each model's mean CRPS, in groups.
+def chart_groups(
+    summary: dict, area: str, score: str = "crps"
+) -> list[tuple[str, str, list[tuple[str, float]]]]:
+    """Give a chart's rows for one area: each model's mean of one score, in groups.
 
     Parameters
     ----------
@@ -293,13 +336,15 @@ def chart_groups(summary: dict, area: str) -> list[tuple[str, str, list[tuple[st
         The summary of a period's scores, as ``scripts/summarise.py`` saves it.
     area : {"domain", "land"}
         The area the scores are averaged over.
+    score : str, default "crps"
+        The score's name in the summary.
 
     Returns
     -------
     list of tuple
         For each group of `GROUPS`, from top to bottom: its heading, its
         colour, and for each of its models the name for people and the mean
-        CRPS in mm/day. For a network that is the mean of its runs.
+        of the score. For a network that is the mean of its runs.
 
     Raises
     ------
@@ -312,9 +357,57 @@ def chart_groups(summary: dict, area: str) -> list[tuple[str, str, list[tuple[st
         for name, label in members:
             if name not in summary["models"]:
                 raise SystemExit(f"The summary has no model named {name}.")
-            rows.append((label, summary["models"][name]["summary"][area]["crps"]["mean"]))
+            rows.append((label, summary["models"][name]["summary"][area][score]["mean"]))
         groups.append((heading, colour, rows))
     return groups
+
+
+def shortfall_groups(summary: dict) -> list[tuple[str, str, list[tuple[str, float]]]]:
+    """Give the rows of the chart of the wettest day of the year, over the whole area.
+
+    Parameters
+    ----------
+    summary : dict
+        The summary of a period's scores, as ``scripts/summarise.py`` saves it.
+
+    Returns
+    -------
+    list of tuple
+        As `chart_groups`, with the headings of `SHORTFALL_HEADINGS`. Each
+        value is the bias of Rx1day with its sign turned: by how many mm the
+        model's wettest day of the year is too weak, on average over the cells
+        and the years.
+    """
+    groups = chart_groups(summary, "domain", "bias_rx1day")
+    return [
+        (heading, colour, [(label, -bias) for label, bias in rows])
+        for heading, (_, colour, rows) in zip(SHORTFALL_HEADINGS, groups, strict=True)
+    ]
+
+
+def cells_in_window(
+    lat: np.ndarray, lon: np.ndarray, window: tuple[float, float, float, float]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Find the cells whose centres lie inside a window of the map.
+
+    Parameters
+    ----------
+    lat : numpy.ndarray, shape (H,)
+        Latitudes of the cell centres.
+    lon : numpy.ndarray, shape (W,)
+        Longitudes of the cell centres.
+    window : tuple of float
+        The window's west, east, south and north edges, in degrees.
+
+    Returns
+    -------
+    rows : numpy.ndarray of bool, shape (H,)
+        True for the rows of cells inside the window.
+    cols : numpy.ndarray of bool, shape (W,)
+        True for the columns of cells inside the window.
+    """
+    west, east, south, north = window
+    return (lat > south) & (lat < north), (lon > west) & (lon < east)
 
 
 def count_weights() -> dict[tuple[str, str], int]:
@@ -421,6 +514,7 @@ def draw_map(
     lat: np.ndarray,
     lon: np.ndarray,
     land: np.ndarray,
+    bold_coast: bool = False,
 ) -> None:
     """Draw one field on a panel as coloured cells, with the coast over it.
 
@@ -440,6 +534,9 @@ def draw_map(
         Longitudes of the cell centres.
     land : numpy.ndarray of bool, shape (H, W)
         True for land cells.
+    bold_coast : bool, default False
+        Draw the coast as a dark line over a white one, so that it stands out
+        from dark colours as well as from light ones.
     """
     # Each cell as one block of its class's colour, with no blending between cells.
     ax.imshow(
@@ -452,7 +549,12 @@ def draw_map(
     )
 
     # The coast: a contour at 0.5 of a field that is 1 on land and 0 at sea.
-    ax.contour(lon, lat, land.astype(float), levels=[0.5], colors=INK_2, linewidths=0.6)
+    coast = land.astype(float)
+    if bold_coast:
+        ax.contour(lon, lat, coast, levels=[0.5], colors="#ffffff", linewidths=3.0)
+        ax.contour(lon, lat, coast, levels=[0.5], colors=INK, linewidths=1.3)
+    else:
+        ax.contour(lon, lat, coast, levels=[0.5], colors=INK_2, linewidths=0.6)
 
     # No ticks, and a thin grey frame.
     ax.set_aspect(ASPECT)
@@ -913,6 +1015,69 @@ def draw_distribution(out_path: Path, day: DistributionDay, line_lat: float) -> 
         plt.close(fig)
 
 
+def draw_bars(ax, groups: list, longest: float, decimals: int, names: bool) -> None:
+    """Draw one panel of thin bars in groups, each bar with its value at its end.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+        The panel.
+    groups : list of tuple
+        The rows from top to bottom, as `chart_groups` gives them.
+    longest : float
+        The value the panel's scale must hold: the longest bar of the figure.
+    decimals : int
+        The decimal places of the value written at each bar's end.
+    names : bool
+        Write the models' names and the groups' headings to the left of the panel.
+    """
+    # Where each row and each group's heading sits, counted in rows from the
+    # top: a heading takes 0.72 of a row, and a group is followed by a gap of 0.3.
+    places, headings, y = [], [], 0.0
+    for heading, colour, rows in groups:
+        headings.append((y, heading))
+        y += 0.72
+        for label, value in rows:
+            places.append((y, label, colour, value))
+            y += 1.0
+        y += 0.3
+
+    for y, _, colour, value in places:
+        # A thin bar from zero to the value, and the value just beyond its end.
+        ax.barh(y, value, height=0.46, color=colour, zorder=2)
+        ax.text(value + longest * 0.02, y, f"{value:.{decimals}f}", va="center")
+
+    # The first row at the top, with room for the first heading above it.
+    ax.set_xlim(0, longest * 1.16)
+    ax.set_ylim(places[-1][0] + 0.55, -0.75)
+    ax.grid(axis="x", color=GRID, lw=0.8, zorder=0)
+    ax.set_axisbelow(True)
+    ax.tick_params(length=0, colors=INK_2)
+    ax.set_yticks([])
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    if not names:
+        return
+
+    # The models' names beside the bars.
+    ax.set_yticks([y for y, _, _, _ in places], [label for _, label, _, _ in places], color=INK)
+
+    # Each group's heading, above its rows and in line with the models' names.
+    for y, heading in headings:
+        ax.annotate(
+            heading,
+            xy=(0, y - 0.1),
+            xycoords=("axes fraction", "data"),
+            xytext=(-6, 0),
+            textcoords="offset points",
+            ha="right",
+            va="center",
+            color=INK_2,
+            fontsize=SMALL + 0.5,
+            annotation_clip=False,
+        )
+
+
 def draw_crps(out_path: Path, summary: dict) -> None:
     """Draw the mean CRPS of the five models as bars, for the whole area and for land.
 
@@ -927,18 +1092,6 @@ def draw_crps(out_path: Path, summary: dict) -> None:
     groups = {area: chart_groups(summary, area) for area, _ in AREAS}
     longest = max(value for area in groups.values() for _, _, rows in area for _, value in rows)
 
-    # Where each row and each group's heading sits, counted in rows from the
-    # top: a heading takes 0.72 of a row, and a group is followed by a gap of 0.3.
-    places, headings, y = [], [], 0.0
-    for heading, _, rows in groups["domain"]:
-        headings.append((y, heading))
-        y += 0.72
-        for label, _ in rows:
-            places.append((y, label))
-            y += 1.0
-        y += 0.3
-    bottom = y - 0.3 - 0.45
-
     # All lengths in inches: the room on the left for the models' names, the
     # gap between the two panels, and the room under them (the axis and its
     # label) and over them (the area's name).
@@ -949,47 +1102,118 @@ def draw_crps(out_path: Path, summary: dict) -> None:
     with plt.rc_context():
         apply_style()
         fig = plt.figure(figsize=(WIDTH, height))
-        axes = [
-            fig.add_axes((x / WIDTH, foot / height, panel_w / WIDTH, panel_h / height))
-            for x in (left, left + panel_w + gap)
-        ]
+        for k, (area, area_name) in enumerate(AREAS):
+            x = left + k * (panel_w + gap)
+            ax = fig.add_axes((x / WIDTH, foot / height, panel_w / WIDTH, panel_h / height))
 
-        for ax, (area, area_name) in zip(axes, AREAS, strict=True):
-            # The bars of this area, in the order of `places`.
-            bars = [(colour, value) for _, colour, rows in groups[area] for _, value in rows]
-            for (y, _), (colour, value) in zip(places, bars, strict=True):
-                # A thin bar from zero to the value, and the value just beyond its end.
-                ax.barh(y, value, height=0.46, color=colour, zorder=2)
-                ax.text(value + longest * 0.02, y, f"{value:.2f}", va="center")
-
-            ax.set_xlim(0, longest * 1.16)
-            ax.set_ylim(bottom, -0.75)
+            # The models' names are written once, beside the left panel.
+            draw_bars(ax, groups[area], longest, decimals=2, names=k == 0)
             ax.set_title(area_name, loc="left", fontsize=HEADING, fontweight="bold", pad=8)
             ax.set_xlabel("CRPS, mm/day (lower is better)", color=INK_2)
-            ax.grid(axis="x", color=GRID, lw=0.8, zorder=0)
-            ax.set_axisbelow(True)
-            ax.tick_params(length=0, colors=INK_2)
-            ax.set_yticks([])
-            for spine in ax.spines.values():
-                spine.set_visible(False)
 
-        # The models' names beside the left panel's bars.
-        axes[0].set_yticks([y for y, _ in places], [label for _, label in places], color=INK)
+        fig.savefig(out_path, dpi=DPI)
+        plt.close(fig)
 
-        # Each group's heading, above its rows and in line with the models' names.
-        for y, heading in headings:
-            axes[0].annotate(
-                heading,
-                xy=(0, y - 0.1),
-                xycoords=("axes fraction", "data"),
-                xytext=(-6, 0),
-                textcoords="offset points",
-                ha="right",
-                va="center",
-                color=INK_2,
-                fontsize=SMALL + 0.5,
-                annotation_clip=False,
+
+def draw_shortfall(
+    out_path: Path,
+    day: CloseUp,
+    summary: dict,
+    window: tuple[float, float, float, float] = WINDOW,
+) -> None:
+    """Draw one day close up, truth beside prediction, and the too-weak wettest days.
+
+    Parameters
+    ----------
+    out_path : pathlib.Path
+        Where to write the PNG file.
+    day : CloseUp
+        The day's rain as it fell and as predicted, and the grid.
+    summary : dict
+        The summary of the test years' scores, as ``scripts/summarise.py`` saves it.
+    window : tuple of float, default `WINDOW`
+        The west, east, south and north edges of the part of the map to show.
+    """
+    west, east, south, north = window
+    rows, cols = cells_in_window(day.lat, day.lon, window)
+
+    # All lengths in inches. The two maps stand side by side on the left; their
+    # width follows from their height and the shape of the window.
+    side, between, foot, map_h = 0.13, 0.14, 0.95, 2.6
+    map_w = map_h / ASPECT * (east - west) / (north - south)
+    lefts = [side, side + map_w + between]
+    y_heading = foot + map_h + 0.36
+    height = y_heading + 0.56
+
+    # The figure's settings, put back as they were once it is drawn.
+    with plt.rc_context():
+        apply_style()
+        fig = plt.figure(figsize=(WIDTH, height))
+        page = inches_panel(fig, height)
+
+        # ---- left: the same window of the rain that fell and of the predicted map
+        maps = [(day.truth, "the rain that fell"), (day.prediction, "the network's map")]
+        for x, (field, words) in zip(lefts, maps, strict=True):
+            ax = fig.add_axes((x / WIDTH, foot / height, map_w / WIDTH, map_h / height))
+            draw_map(
+                ax, field, RAIN_COLOURS, RAIN_BOUNDS, day.lat, day.lon, day.land, bold_coast=True
             )
+            ax.set_xlim(west, east)
+            ax.set_ylim(south, north)
+            ax.text(0, 1.025, words, transform=ax.transAxes, color=INK_2, va="bottom")
+
+            # The largest value among the cells that are shown.
+            peak = field[np.ix_(rows, cols)].max()
+            ax.text(
+                0,
+                -0.035,
+                f"highest cell: {peak:.0f} mm",
+                transform=ax.transAxes,
+                fontsize=SMALL,
+                va="top",
+            )
+        page.text(
+            lefts[0],
+            y_heading,
+            f"{day.date_text}, close up: the network's\nmap is smoother, and its peaks are weaker",
+            fontsize=HEADING,
+            fontweight="bold",
+            va="bottom",
+            linespacing=1.2,
+        )
+
+        # The rain scale under the two maps, ending at the second map's right edge.
+        step = 0.44
+        x0 = lefts[1] + map_w - step * len(RAIN_COLOURS)
+        draw_scale(page, x0, 0.42, step, RAIN_COLOURS, [f"{b}" for b in RAIN_BOUNDS[1:-1]])
+        page.text(
+            x0 - 0.12,
+            0.485,
+            "Rain in the day, mm",
+            ha="right",
+            va="center",
+            fontsize=SMALL,
+            color=INK_2,
+        )
+
+        # ---- right: by how much each model's wettest day of the year is too weak
+        groups = shortfall_groups(summary)
+        longest = max(value for _, _, rows_of in groups for _, value in rows_of)
+        x_bars = lefts[1] + map_w + 2.05
+        ax = fig.add_axes(
+            (x_bars / WIDTH, foot / height, (WIDTH - 0.17 - x_bars) / WIDTH, map_h / height)
+        )
+        draw_bars(ax, groups, longest, decimals=0, names=True)
+        ax.set_xlabel("Too weak by, mm", color=INK_2)
+        page.text(
+            lefts[1] + map_w + 0.45,
+            y_heading,
+            "The wettest day of each year, 1981 to 2000:\nevery model's map makes it too weak",
+            fontsize=HEADING,
+            fontweight="bold",
+            va="bottom",
+            linespacing=1.2,
+        )
 
         fig.savefig(out_path, dpi=DPI)
         plt.close(fig)
@@ -1032,7 +1256,7 @@ def predict_distribution_day(
 
 
 def main() -> None:
-    """Draw the four figures, as asked on the command line."""
+    """Draw the five figures, as asked on the command line."""
     parser = argparse.ArgumentParser(description="Draw the figures of the README's sections.")
     parser.add_argument(
         "--run",
@@ -1134,8 +1358,27 @@ def main() -> None:
 
     # ------------------------------------------------------------ the chart
 
-    draw_crps(args.out_dir / "crps.png", json.loads(args.summary.read_text()))
+    summary = json.loads(args.summary.read_text())
+    draw_crps(args.out_dir / "crps.png", summary)
     print(f"wrote {args.out_dir / 'crps.png'}")
+
+    # -------------------------------------------------- where it falls short
+
+    # The month's wettest day, and the same run's map of it: the mean of each
+    # cell's distribution.
+    k = picks[2][0]
+    params = predict_distribution_day(args.run, period.x[k : k + 1], terrain, terrain64)
+    y, m, d = dates[k]
+    close_up = CloseUp(
+        date_text=f"{d} {calendar.month_name[m]} {y}",
+        truth=truth[k],
+        prediction=bg_mean(params)[0].numpy(),
+        lat=lat,
+        lon=lon,
+        land=land,
+    )
+    draw_shortfall(args.out_dir / "shortfall.png", close_up, summary)
+    print(f"wrote {args.out_dir / 'shortfall.png'}: {close_up.date_text}, {args.run.name}")
 
 
 # Run `main` only when this file is run as a program, not when it is imported.

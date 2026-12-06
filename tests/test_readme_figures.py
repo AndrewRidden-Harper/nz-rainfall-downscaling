@@ -74,7 +74,8 @@ def made_up_summary() -> dict:
     -------
     dict
         Five models, each with a mean CRPS over the domain (5 down to 1) and
-        over land (twice that).
+        over land (twice that), and a bias of the wettest day of the year of
+        minus ten times its CRPS.
     """
     names = ["climatology", "deepesd-mse-p15", "unet-mse", "deepesd-bg", "unet-bg"]
     models = {}
@@ -82,8 +83,8 @@ def made_up_summary() -> dict:
         value = 5.0 - k
         models[name] = {
             "summary": {
-                "domain": {"crps": {"mean": value, "runs": [value - 0.01, value + 0.01]}},
-                "land": {"crps": {"mean": 2 * value, "runs": [2 * value]}},
+                "domain": {"crps": {"mean": value}, "bias_rx1day": {"mean": -10 * value}},
+                "land": {"crps": {"mean": 2 * value}, "bias_rx1day": {"mean": -20 * value}},
             }
         }
     return {"models": models}
@@ -174,6 +175,30 @@ def test_a_summary_without_one_of_the_models_is_refused(script: ModuleType) -> N
     with pytest.raises(SystemExit) as stopped:
         script.chart_groups(summary, "domain")
     assert "unet-bg" in str(stopped.value.code)
+
+
+def test_the_shortfall_is_the_bias_of_the_wettest_day_with_its_sign_turned(
+    script: ModuleType,
+) -> None:
+    """Each bar says by how much the wettest day of the year is too weak, over the whole area."""
+    assert script.shortfall_groups(made_up_summary()) == [
+        ("Ignores the weather", script.GREY, [("Climatology", 50.0)]),
+        ("One value per cell", script.BLUE, [("DeepESD", 40.0), ("U-Net", 30.0)]),
+        ("A distribution's mean", script.ORANGE, [("DeepESD", 20.0), ("U-Net", 10.0)]),
+    ]
+
+
+def test_the_close_up_keeps_the_cells_inside_the_window(script: ModuleType) -> None:
+    """The close-up shows the cells whose centres lie inside the window."""
+    lat, lon, _ = made_up_grid()
+
+    # The window runs from 43.3 S to 38.9 S and from 170.6 E to 176.6 E. The
+    # grid's rows are at 47 S, 46.75 S, ... and its columns at 166 E, 166.25 E,
+    # ... up to 173.25 E, so the window reaches beyond the grid's east edge.
+    rows, cols = script.cells_in_window(lat, lon, (170.6, 176.6, -43.3, -38.9))
+    assert lat[rows].min() == pytest.approx(-43.25) and lat[rows].max() == pytest.approx(-39.0)
+    assert lon[cols].min() == pytest.approx(170.75) and lon[cols].max() == pytest.approx(173.25)
+    assert rows.sum() == 18 and cols.sum() == 11
 
 
 def test_weights_are_counted_from_the_networks(script: ModuleType) -> None:
@@ -303,4 +328,24 @@ def test_the_chart_is_drawn_from_a_made_up_summary(script: ModuleType, tmp_path:
     """The chart of CRPS is drawn to a file 11 inches wide."""
     out = tmp_path / "crps.png"
     script.draw_crps(out, made_up_summary())
+    assert drawn_width(out) == 1760
+
+
+def test_the_figure_of_the_shortfall_is_drawn_from_a_made_up_day(
+    script: ModuleType, tmp_path: Path
+) -> None:
+    """The two close-up maps and the bars are drawn to a file 11 inches wide."""
+    rng = np.random.default_rng(0)
+    lat, lon, land = made_up_grid()
+    day = script.CloseUp(
+        date_text="23 January 1983",
+        truth=rng.gamma(0.5, 8.0, size=land.shape),
+        prediction=rng.gamma(2.0, 2.0, size=land.shape),
+        lat=lat,
+        lon=lon,
+        land=land,
+    )
+
+    out = tmp_path / "shortfall.png"
+    script.draw_shortfall(out, day, made_up_summary())
     assert drawn_width(out) == 1760
