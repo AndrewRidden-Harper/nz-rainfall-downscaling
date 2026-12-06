@@ -23,7 +23,7 @@ MODELS = [
     ("deepesd-mse-p15", "DeepESD"),
     ("unet-mse", "U-Net"),
     ("deepesd-bg", "Bernoulli-gamma DeepESD"),
-    ("unet-bg-lr3e4", "Bernoulli-gamma U-Net"),
+    ("unet-bg", "Bernoulli-gamma U-Net"),
 ]
 
 # The rows: each score's name in the summary file, its name for people, the

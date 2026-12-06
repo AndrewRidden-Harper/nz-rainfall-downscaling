@@ -24,8 +24,7 @@ paper's public evaluation scripts do. None of that code is used here.
 Usage::
 
     uv run python scripts/paper_form.py --runs runs/deepesd-mse-p15-seed? \
-        runs/unet-mse-seed? runs/deepesd-bg-seed? runs/unet-bg-lr3e4-seed? \
-        --extra-runs runs/unet-bg-lr1e3-seed?
+        runs/unet-mse-seed? runs/deepesd-bg-seed? runs/unet-bg-seed?
 
 Runs given after ``--extra-runs`` are scored and saved like the others and are
 left out of the printed table.

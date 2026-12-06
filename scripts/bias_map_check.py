@@ -22,7 +22,7 @@ as a table and writes them to ``docs/bias_map_check.md``.
 
 Usage:
     uv run python scripts/bias_map_check.py --period test_hist \
-        --runs runs/deepesd-mse-p15-seed? runs/unet-mse-seed? runs/unet-bg-lr3e4-seed?
+        --runs runs/deepesd-mse-p15-seed? runs/unet-mse-seed? runs/unet-bg-seed?
 """
 
 import argparse

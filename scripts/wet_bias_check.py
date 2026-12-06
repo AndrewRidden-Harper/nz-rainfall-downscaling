@@ -25,7 +25,7 @@ early-stopping years are read.
 Usage:
     uv run python scripts/wet_bias_check.py --runs runs/deepesd-mse-seed* runs/unet-mse-seed*
     uv run python scripts/wet_bias_check.py \
-        --runs runs/deepesd-mse-p15-seed? runs/unet-mse-seed? runs/unet-bg-lr3e4-seed?
+        --runs runs/deepesd-mse-p15-seed? runs/unet-mse-seed? runs/unet-bg-seed?
 """
 
 import argparse

@@ -74,13 +74,13 @@ Scores on the 7,300 days of 1981 to 2000:
 
 | Score | Climatology | DeepESD | U-Net | Bernoulli-gamma DeepESD | Bernoulli-gamma U-Net |
 |---|---|---|---|---|---|
-| CRPS (mm/day) | 2.60 / 3.99 | 2.36 / 3.26 | 2.08 / 2.91 | 1.56 / 2.13 | 1.48 / 2.07 |
-| CRPS skill against climatology | 0.00 / 0.00 | 0.09 / 0.18 | 0.20 / 0.27 | 0.40 / 0.47 | 0.43 / 0.48 |
-| MAE (mm/day) | 4.26 / 6.44 | 2.36 / 3.26 | 2.08 / 2.91 | 2.15 / 2.99 | 2.04 / 2.91 |
-| RMSE (mm/day) | 7.92 / 10.88 | 5.24 / 6.57 | 5.06 / 6.29 | 5.45 / 6.74 | 5.18 / 6.59 |
-| Bias of mean rainfall (mm/day) | +0.07 / +0.12 | +0.19 / +0.25 | −0.03 / −0.03 | −0.19 / −0.17 | −0.20 / −0.27 |
-| Bias of the wettest day of the year, Rx1day (mm) | −67 / −83 | −26 / −29 | −20 / −22 | −31 / −32 | −24 / −29 |
-| RALSD (dB²), whole domain only | 189.0 | 18.5 | 73.4 | 46.5 | 94.1 |
+| CRPS (mm/day) | 2.60 / 3.99 | 2.36 / 3.26 | 2.08 / 2.91 | 1.56 / 2.13 | 1.47 / 2.04 |
+| CRPS skill against climatology | 0.00 / 0.00 | 0.09 / 0.18 | 0.20 / 0.27 | 0.40 / 0.47 | 0.44 / 0.49 |
+| MAE (mm/day) | 4.26 / 6.44 | 2.36 / 3.26 | 2.08 / 2.91 | 2.15 / 2.99 | 2.01 / 2.83 |
+| RMSE (mm/day) | 7.92 / 10.88 | 5.24 / 6.57 | 5.06 / 6.29 | 5.46 / 6.76 | 5.15 / 6.48 |
+| Bias of mean rainfall (mm/day) | +0.07 / +0.12 | +0.19 / +0.25 | −0.03 / −0.03 | −0.20 / −0.20 | −0.20 / −0.31 |
+| Bias of the wettest day of the year, Rx1day (mm) | −67 / −83 | −26 / −29 | −20 / −22 | −31 / −33 | −22 / −26 |
+| RALSD (dB²), whole domain only | 189.0 | 18.5 | 73.4 | 46.7 | 89.6 |
 
 How to read the table:
 

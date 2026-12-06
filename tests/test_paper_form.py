@@ -138,7 +138,7 @@ def test_model_titles(paper_form: ModuleType) -> None:
     assert paper_form.model_title("climatology") == "Climatology"
     assert paper_form.model_title("deepesd-mse-p15") == "DeepESD"
     assert paper_form.model_title("unet-mse") == "U-Net"
-    assert paper_form.model_title("unet-bg-lr3e4") == "Bernoulli-gamma U-Net"
+    assert paper_form.model_title("unet-bg") == "Bernoulli-gamma U-Net"
     assert paper_form.model_title("deepesd-bg") == "Bernoulli-gamma DeepESD"
 
 

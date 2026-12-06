@@ -26,7 +26,7 @@ Usage:
     uv run python scripts/summarise.py --period test_hist \
         --runs runs/deepesd-mse-seed* runs/unet-mse-seed*
     uv run python scripts/summarise.py --period test_hist --draws \
-        --runs runs/deepesd-mse-p15-seed? runs/unet-mse-seed? runs/unet-bg-lr3e4-seed?
+        --runs runs/deepesd-mse-p15-seed? runs/unet-mse-seed? runs/unet-bg-seed?
 """
 
 import argparse
