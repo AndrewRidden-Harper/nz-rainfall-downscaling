@@ -16,7 +16,7 @@ import torch.nn.functional as F
 from torch import nn
 
 from nzrain.data import COARSE_LAT, COARSE_LON, FINE_LAT, FINE_LON
-from nzrain.losses import bg_mean
+from nzrain.losses import bg_mean, distribution_parameters
 
 # The kinds of output a network can have, each trained with its own loss.
 # - "mse": one map, the rainfall, trained with squared error.
@@ -27,54 +27,12 @@ from nzrain.losses import bg_mean
 Kind = Literal["mse", "mae", "logmse", "bg"]
 KINDS: tuple[Kind, ...] = ("mse", "mae", "logmse", "bg")
 
-# The smallest value a network may give for the gamma distribution's shape and
-# scale. Both must be above 0, and the loss takes their logarithms, so a value
-# that came out as exactly 0 would stop training.
-PARAM_FLOOR = 1e-3
-
 # The DeepESD network below has the same layers as the model in the training
 # example of the CORDEX-ML-Bench code repository:
 #     https://github.com/WCRP-CORDEX/ml-benchmark, file training/training.py,
 #     commit 950e74927ca8af2898458e0e5dea4d2bf78e60f0.
 # That code is under the MIT License, Copyright (c) 2026 CORDEX. The full licence
 # text is in LICENSES/ml-benchmark-MIT.txt in this repository.
-
-
-def distribution_parameters(out: torch.Tensor) -> torch.Tensor:
-    """Turn three unbounded maps per day into valid Bernoulli-gamma parameters.
-
-    A network's last layer gives any real numbers. The Bernoulli-gamma
-    distribution needs a probability and two positive numbers at every cell, and
-    its loss takes logarithms of all three. This step makes them valid whatever
-    the weights are. Both networks end with it when they have three outputs.
-
-    Parameters
-    ----------
-    out : torch.Tensor, shape (B, 3, H, W)
-        The last layer's output for B days: three maps of any real numbers.
-
-    Returns
-    -------
-    torch.Tensor, shape (B, 3, H, W)
-        Channel 0: the probability of a wet day, between 0 and 1. Channel 1:
-        the gamma shape (alpha), positive. Channel 2: the gamma scale (beta),
-        in mm, positive.
-
-    Examples
-    --------
-    >>> distribution_parameters(torch.zeros(1, 3, 1, 1)).flatten()
-    tensor([0.5000, 0.6941, 0.6941])
-    """
-    # The probability of a wet day: the sigmoid squeezes any number into 0 to 1.
-    p = torch.sigmoid(out[:, 0])
-
-    # The gamma shape and scale: softplus, log(1 + exp(z)), turns any number
-    # into a positive one, and the small floor keeps it away from 0.
-    alpha = F.softplus(out[:, 1]) + PARAM_FLOOR
-    beta = F.softplus(out[:, 2]) + PARAM_FLOOR
-
-    # Put the three maps back along the channel axis. Shape: (B, 3, H, W).
-    return torch.stack([p, alpha, beta], dim=1)
 
 
 class DeepESD(nn.Module):
@@ -161,13 +119,13 @@ class DeepESD(nn.Module):
         # With three outputs it gives 3 x 16,384 = 49,152 numbers: three per cell.
         self.out = nn.Linear(in_hw[0] * in_hw[1], n_out * out_hw[0] * out_hw[1])
 
-    def forward(
+    def raw_outputs(
         self,
         x: torch.Tensor,
         terrain: torch.Tensor | None = None,
         terrain64: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """Compute the network's output for a batch of days.
+        """Run the network and give its maps as they leave the last layer.
 
         Parameters
         ----------
@@ -182,11 +140,10 @@ class DeepESD(nn.Module):
         Returns
         -------
         torch.Tensor, shape (B, n_out, 128, 128)
-            With one output: one map per day, with a channel axis of length 1.
-            The values are unbounded and can be negative: use `predict_rain` to
-            get rainfall. With three outputs: the probability of a wet day
-            (0 to 1), the gamma shape (positive) and the gamma scale in mm
-            (positive), as `distribution_parameters` gives them.
+            Any real numbers, which can be negative. With one output this is
+            what `forward` gives. With three outputs `forward` turns them into
+            distribution parameters, and training computes its loss from them
+            as they are (see `losses.bernoulli_gamma_loss`).
         """
         # Convolution, then ReLU. ReLU replaces every negative value by 0. Without
         # a non-linear step like this between the layers, the whole network could
@@ -210,7 +167,35 @@ class DeepESD(nn.Module):
         # Fold each day's row of numbers back into maps along a channel axis:
         # (B, n_out, 128, 128). With three outputs the first 16,384 numbers are
         # the first map, the next 16,384 the second, and the last the third.
-        out = x.view(x.shape[0], self.n_out, *self.out_hw)
+        return x.view(x.shape[0], self.n_out, *self.out_hw)
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        terrain: torch.Tensor | None = None,
+        terrain64: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Compute the network's output for a batch of days.
+
+        Parameters
+        ----------
+        x : torch.Tensor, shape (B, 15, 16, 16)
+            Scaled inputs for B days.
+        terrain : torch.Tensor or None
+            Ignored, as in `raw_outputs`.
+        terrain64 : torch.Tensor or None
+            Ignored, likewise.
+
+        Returns
+        -------
+        torch.Tensor, shape (B, n_out, 128, 128)
+            With one output: one map per day, with a channel axis of length 1.
+            The values are unbounded and can be negative: use `predict_rain` to
+            get rainfall. With three outputs: the probability of a wet day
+            (0 to 1), the gamma shape (positive) and the gamma scale in mm
+            (positive), as `distribution_parameters` gives them.
+        """
+        out = self.raw_outputs(x, terrain, terrain64)
 
         # One output: it is the rainfall, with no further step.
         if self.n_out == 1:
@@ -526,13 +511,13 @@ class UNet(nn.Module):
             target_sampling_grid(COARSE_LAT, COARSE_LON, FINE_LAT, FINE_LON, (128, 128), block=4),
         )
 
-    def forward(
+    def raw_outputs(
         self,
         x: torch.Tensor,
         terrain: torch.Tensor | None = None,
         terrain64: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """Compute the output maps for a batch of days.
+        """Run the network and give its maps as they leave the last layer.
 
         Parameters
         ----------
@@ -546,10 +531,10 @@ class UNet(nn.Module):
         Returns
         -------
         torch.Tensor, shape (B, n_out, 128, 128)
-            With one output: the predicted rainfall in mm/day, which can be
-            negative (`predict_rain` clips it). With three: the wet-day
-            probability (between 0 and 1), the gamma shape and the gamma scale
-            (both above 0).
+            Any real numbers, which can be negative. With one output this is
+            what `forward` gives. With three outputs `forward` turns them into
+            distribution parameters, and training computes its loss from them
+            as they are (see `losses.bernoulli_gamma_loss`).
 
         Raises
         ------
@@ -623,7 +608,39 @@ class UNet(nn.Module):
         # --------------------------------------------------------- outputs
 
         # One weighted sum of the 16 maps per output. Shape: (B, n_out, 128, 128).
-        out = self.head(d128)
+        return self.head(d128)
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        terrain: torch.Tensor | None = None,
+        terrain64: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Compute the output maps for a batch of days.
+
+        Parameters
+        ----------
+        x : torch.Tensor, shape (B, 15, 16, 16)
+            Scaled inputs for B days.
+        terrain : torch.Tensor, shape (1, 128, 128)
+            Standardised terrain height on the rainfall grid.
+        terrain64 : torch.Tensor, shape (1, 64, 64)
+            The same, averaged over 2 x 2 blocks of cells.
+
+        Returns
+        -------
+        torch.Tensor, shape (B, n_out, 128, 128)
+            With one output: the predicted rainfall in mm/day, which can be
+            negative (`predict_rain` clips it). With three: the wet-day
+            probability (between 0 and 1), the gamma shape and the gamma scale
+            (both above 0).
+
+        Raises
+        ------
+        ValueError
+            If the terrain is not given.
+        """
+        out = self.raw_outputs(x, terrain, terrain64)
 
         # One output: it is the rainfall, with no further step.
         if self.n_out == 1:
@@ -635,7 +652,7 @@ class UNet(nn.Module):
         return distribution_parameters(out)
 
 
-def build_model(name: str, kind: Kind = "mse") -> nn.Module:
+def build_model(name: str, kind: Kind = "mse") -> DeepESD | UNet:
     """Make a new, untrained network from its name and its kind of output.
 
     Parameters
@@ -652,7 +669,7 @@ def build_model(name: str, kind: Kind = "mse") -> nn.Module:
 
     Returns
     -------
-    torch.nn.Module
+    DeepESD or UNet
         The network, with random starting weights.
 
     Raises

@@ -10,7 +10,14 @@ import pytest
 import torch
 from scipy.stats import gamma
 
-from nzrain.losses import bernoulli_gamma_nll, bg_mean, bg_quantile, bg_sample
+from nzrain.losses import (
+    bernoulli_gamma_loss,
+    bernoulli_gamma_nll,
+    bg_mean,
+    bg_quantile,
+    bg_sample,
+    distribution_parameters,
+)
 
 
 def make_params(p: float, alpha: float, beta: float, n: int = 1) -> torch.Tensor:
@@ -199,3 +206,48 @@ def test_quantile_agrees_with_the_share_of_draws_below_it():
     # The share of each cell's draws at or below its quantile is 0.95.
     share = (draws <= q95).float().mean(dim=0).flatten()
     assert torch.allclose(share, torch.full((4,), 0.95), atol=3e-3)
+
+
+# The four cases: a network sure of rain on a dry day, sure of none on a wet
+# day, and the same two pushed much further.
+@pytest.mark.parametrize(
+    ("raw", "rain_mm", "gradient"),
+    [(20.0, 0.0, 1.0), (-20.0, 5.0, -1.0), (1000.0, 0.0, 1.0), (-1000.0, 5.0, -1.0)],
+)
+def test_training_loss_pushes_back_on_a_confident_wrong_call(raw, rain_mm, gradient):
+    """Check that the training loss corrects a wet-or-dry output that is far wrong.
+
+    The gradient of the loss with respect to the raw wet-or-dry output is
+    (chance of rain) - 1 on a wet day and (chance of rain) on a dry day. For a
+    call that is confident and wrong it is therefore close to -1 or +1, however
+    extreme the output. If the logarithm were taken of a rounded chance, the
+    gradient would vanish exactly where a correction is most needed.
+    """
+    # One day, one cell: the raw wet-or-dry output, and 0 for the other two.
+    out = torch.tensor([raw, 0.0, 0.0]).view(1, 3, 1, 1).requires_grad_()
+    rain = torch.tensor([rain_mm]).view(1, 1, 1)
+
+    loss = bernoulli_gamma_loss(out, rain)
+    loss.backward()
+
+    assert torch.isfinite(loss)
+    assert out.grad is not None
+    assert out.grad[0, 0, 0, 0].item() == pytest.approx(gradient, abs=1e-3)
+
+
+def test_training_loss_is_the_nll_of_the_parameters():
+    """Check that the training loss is the same quantity as `bernoulli_gamma_nll`.
+
+    The training loss starts from the network's raw outputs, and the other
+    function from the parameters made out of them. For outputs of ordinary size
+    the two must agree.
+    """
+    torch.manual_seed(0)
+
+    # Raw outputs of ordinary size for 4 days on a 5 x 5 grid, and rain from 0
+    # to 8 mm, so that there are dry and wet cells.
+    out = 2 * torch.randn(4, 3, 5, 5)
+    rain = torch.rand(4, 5, 5) * 8
+
+    from_parameters = bernoulli_gamma_nll(distribution_parameters(out), rain).item()
+    assert bernoulli_gamma_loss(out, rain).item() == pytest.approx(from_parameters, rel=1e-3)

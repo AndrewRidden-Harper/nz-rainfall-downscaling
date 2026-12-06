@@ -10,48 +10,96 @@ The model's picture of one grid cell on one day has two parts:
 A dry day counts as exactly 0 mm. This follows Baño-Medina et al. (2020), after
 Cannon (2008).
 
-Every function here takes the three parameters stacked in one tensor, ``params``,
+Most functions here take the three parameters stacked in one tensor, ``params``,
 of shape (B, 3, H, W): B days, then the three maps (p, alpha, beta), then the
-grid's H rows and W columns. The network guarantees 0 < p < 1 and alpha, beta > 0.
+grid's H rows and W columns, with 0 < p < 1 and alpha, beta > 0.
+`distribution_parameters` makes them from the three unbounded maps that a
+network's last layer gives. The training loss, `bernoulli_gamma_loss`, starts
+from those unbounded maps themselves.
 """
 
 import torch
+import torch.nn.functional as F
 
 # Rain above this many mm in a day counts as a "wet day". 1 mm is the usual
 # threshold in climate indices, and it keeps climate-model drizzle out of the gamma.
 WET_THRESHOLD = 1.0
 
+# The smallest value a network may give for the gamma distribution's shape and
+# scale. Both must be above 0, and the loss takes their logarithms, so a value
+# that came out as exactly 0 would stop training.
+PARAM_FLOOR = 1e-3
 
-def bernoulli_gamma_nll(
-    params: torch.Tensor,
-    rain: torch.Tensor,
-    threshold: float = WET_THRESHOLD,
-    eps: float = 1e-6,
-) -> torch.Tensor:
-    """Compute the mean negative log-likelihood of rainfall under the model.
 
-    This is the training loss of the distribution model. For each cell and day it
-    asks: how probable did the predicted (p, alpha, beta) make the rain that fell?
-    Minimising it is maximum-likelihood fitting of the network's weights.
+def distribution_parameters(out: torch.Tensor) -> torch.Tensor:
+    """Turn three unbounded maps per day into valid Bernoulli-gamma parameters.
+
+    A network's last layer gives any real numbers. The Bernoulli-gamma
+    distribution needs a probability and two positive numbers at every cell, and
+    its loss takes logarithms of all three. This step makes them valid whatever
+    the weights are. Both networks end with it when they have three outputs.
 
     Parameters
     ----------
-    params : torch.Tensor, shape (B, 3, H, W)
-        Predicted wet-day probability ``p``, gamma shape ``alpha`` and gamma scale
-        ``beta`` (mm), for every day and grid cell.
+    out : torch.Tensor, shape (B, 3, H, W)
+        The last layer's output for B days: three maps of any real numbers.
+
+    Returns
+    -------
+    torch.Tensor, shape (B, 3, H, W)
+        Channel 0: the probability of a wet day, between 0 and 1. Channel 1:
+        the gamma shape (alpha), positive. Channel 2: the gamma scale (beta),
+        in mm, positive.
+
+    Examples
+    --------
+    >>> distribution_parameters(torch.zeros(1, 3, 1, 1)).flatten()
+    tensor([0.5000, 0.6941, 0.6941])
+    """
+    # The probability of a wet day: the sigmoid squeezes any number into 0 to 1.
+    p = torch.sigmoid(out[:, 0])
+
+    # The gamma shape and scale: softplus, log(1 + exp(z)), turns any number
+    # into a positive one, and the small floor keeps it away from 0.
+    alpha = F.softplus(out[:, 1]) + PARAM_FLOOR
+    beta = F.softplus(out[:, 2]) + PARAM_FLOOR
+
+    # Put the three maps back along the channel axis. Shape: (B, 3, H, W).
+    return torch.stack([p, alpha, beta], dim=1)
+
+
+def _mean_nll(
+    log_wet: torch.Tensor,
+    log_dry: torch.Tensor,
+    alpha: torch.Tensor,
+    beta: torch.Tensor,
+    rain: torch.Tensor,
+    threshold: float,
+    eps: float,
+) -> torch.Tensor:
+    """Average minus the log-likelihood over all days and cells, from its parts.
+
+    Parameters
+    ----------
+    log_wet : torch.Tensor, shape (B, H, W)
+        The logarithm of the probability of a wet day, ``log(p)``.
+    log_dry : torch.Tensor, shape (B, H, W)
+        The logarithm of the probability of a dry day, ``log(1 - p)``.
+    alpha : torch.Tensor, shape (B, H, W)
+        Gamma shape, positive.
+    beta : torch.Tensor, shape (B, H, W)
+        Gamma scale in mm, positive.
     rain : torch.Tensor, shape (B, H, W)
         Rainfall that actually fell, in mm/day.
-    threshold : float, default WET_THRESHOLD
+    threshold : float
         Rain above this (mm) counts as a wet day.
-    eps : float, default 1e-6
-        Small number added inside logarithms so that log(0) can never occur.
+    eps : float
+        Small number added to the amount inside its logarithm.
 
     Returns
     -------
     torch.Tensor, scalar
-        The loss: minus the log-likelihood, averaged over all days and cells.
-        Lower is better. It can be negative, because wet days contribute a
-        probability *density*, which can exceed 1.
+        Minus the log-likelihood, averaged over all days and cells.
 
     Notes
     -----
@@ -66,15 +114,6 @@ def bernoulli_gamma_nll(
     log-likelihoods add up. We take the mean, not the sum, so that the value does
     not depend on the batch size.
     """
-    # Force 32-bit floats. A mixed-precision run could hand us 16-bit numbers, which
-    # are not accurate enough for the logarithms and the log-gamma function below.
-    params, rain = params.float(), rain.float()
-
-    # Split the model's output into its three maps, each of shape (B, H, W).
-    p = params[:, 0]  # probability that the day is wet
-    alpha = params[:, 1]  # gamma shape: below 1 favours light rain, above 1 gives a hump
-    beta = params[:, 2]  # gamma scale in mm: stretches the amounts
-
     # True where the day was wet. Exactly 1.0 mm counts as dry.
     wet = rain > threshold
 
@@ -84,24 +123,136 @@ def bernoulli_gamma_nll(
     # term is thrown away below in any case.
     y = torch.clamp(rain - threshold, min=0.0)
 
-    # Log-likelihood of a dry day: the log of the probability (1 - p) of a dry day.
-    dry_ll = torch.log(1 - p + eps)
-
     # Log-likelihood of a wet day: log(p) for "it was wet", plus the gamma
     # log-density of the amount y, written out term by term.
     wet_ll = (
-        torch.log(p + eps)  # log of the probability that the day is wet
+        log_wet  # log of the probability that the day is wet
         + (alpha - 1) * torch.log(y + eps)  # from y^(alpha - 1) in the gamma density
         - alpha * torch.log(beta)  # from the normalising constant beta^alpha
         - torch.lgamma(alpha)  # from the normalising constant Gamma(alpha)
         - y / beta  # from exp(-y / beta): very heavy rain is ever less likely
     )
 
-    # For each cell and day, keep the term that matches what actually happened.
-    log_likelihood = torch.where(wet, wet_ll, dry_ll)
+    # For each cell and day, keep the term that matches what actually happened:
+    # the wet-day term, or the log of the probability of a dry day.
+    log_likelihood = torch.where(wet, wet_ll, log_dry)
 
     # Average over all cells and days, and flip the sign, because a loss is minimised.
     return -log_likelihood.mean()
+
+
+def bernoulli_gamma_nll(
+    params: torch.Tensor,
+    rain: torch.Tensor,
+    threshold: float = WET_THRESHOLD,
+    eps: float = 1e-6,
+) -> torch.Tensor:
+    """Compute the mean negative log-likelihood of rainfall under stated parameters.
+
+    For each cell and day it asks: how probable did the distribution (p, alpha,
+    beta) make the rain that fell? This function scores a distribution whose
+    parameters are known, such as one fitted to past years. A network is
+    trained with `bernoulli_gamma_loss`, which gives the same number and starts
+    from the network's raw outputs.
+
+    Parameters
+    ----------
+    params : torch.Tensor, shape (B, 3, H, W)
+        Wet-day probability ``p``, gamma shape ``alpha`` and gamma scale
+        ``beta`` (mm), for every day and grid cell.
+    rain : torch.Tensor, shape (B, H, W)
+        Rainfall that actually fell, in mm/day.
+    threshold : float, default WET_THRESHOLD
+        Rain above this (mm) counts as a wet day.
+    eps : float, default 1e-6
+        Small number added inside logarithms so that log(0) can never occur.
+
+    Returns
+    -------
+    torch.Tensor, scalar
+        Minus the log-likelihood, averaged over all days and cells. Lower is
+        better. It can be negative, because wet days contribute a probability
+        *density*, which can exceed 1.
+
+    Notes
+    -----
+    The formula is in `_mean_nll`. Here ``log(p)`` and ``log(1 - p)`` are taken
+    of the probability itself, with ``eps`` added. That is exact enough for a
+    probability that is not within about 1e-4 of 0 or 1.
+    """
+    # Force 32-bit floats. A mixed-precision run could hand us 16-bit numbers, which
+    # are not accurate enough for the logarithms and the log-gamma function below.
+    params, rain = params.float(), rain.float()
+
+    # Split the parameters into their three maps, each of shape (B, H, W).
+    p = params[:, 0]  # probability that the day is wet
+    alpha = params[:, 1]  # gamma shape: below 1 favours light rain, above 1 gives a hump
+    beta = params[:, 2]  # gamma scale in mm: stretches the amounts
+
+    return _mean_nll(torch.log(p + eps), torch.log(1 - p + eps), alpha, beta, rain, threshold, eps)
+
+
+def bernoulli_gamma_loss(
+    out: torch.Tensor,
+    rain: torch.Tensor,
+    threshold: float = WET_THRESHOLD,
+    eps: float = 1e-6,
+) -> torch.Tensor:
+    """Compute the training loss of a distribution network from its raw outputs.
+
+    This is the mean negative log-likelihood of the rain that fell, as in
+    `bernoulli_gamma_nll`. Minimising it is maximum-likelihood fitting of the
+    network's weights.
+
+    Parameters
+    ----------
+    out : torch.Tensor, shape (B, 3, H, W)
+        The network's last layer for B days: three maps of any real numbers, as
+        `distribution_parameters` takes them.
+    rain : torch.Tensor, shape (B, H, W)
+        Rainfall that actually fell, in mm/day.
+    threshold : float, default WET_THRESHOLD
+        Rain above this (mm) counts as a wet day.
+    eps : float, default 1e-6
+        Small number added to the amount inside its logarithm.
+
+    Returns
+    -------
+    torch.Tensor, scalar
+        The loss: minus the log-likelihood, averaged over all days and cells.
+        Lower is better. It is connected to ``out``, so gradients can be
+        computed from it.
+
+    Notes
+    -----
+    Why the raw outputs. The probability of a wet day is the sigmoid of the
+    first output, ``z``. In 32-bit numbers the sigmoid of 20 is exactly 1, and
+    the sigmoid of -110 is exactly 0. The logarithm of such a rounded
+    probability no longer depends on ``z``: a network that is sure and wrong
+    would get no gradient to correct it, and could stay wrong for good. The
+    two logarithms are therefore computed from ``z`` directly::
+
+        log(p)     = log(sigmoid(z))  = -log(1 + exp(-z))
+        log(1 - p) = log(sigmoid(-z)) = -log(1 + exp(z))
+
+    `torch.nn.functional.logsigmoid` evaluates these without rounding to 0 or
+    1 on the way. The gradient with respect to ``z`` is then ``p - 1`` on a
+    wet day and ``p`` on a dry day, for any ``z``. This is the same step as
+    PyTorch's ``binary_cross_entropy_with_logits``.
+    """
+    # Force 32-bit floats, as in `bernoulli_gamma_nll`.
+    out, rain = out.float(), rain.float()
+
+    # The gamma shape and scale, made positive in the usual way.
+    params = distribution_parameters(out)
+    alpha, beta = params[:, 1], params[:, 2]
+
+    # The raw wet-or-dry output, and from it the two logarithms.
+    z = out[:, 0]
+    log_wet = F.logsigmoid(z)  # log(p)
+    log_dry = F.logsigmoid(-z)  # log(1 - p)
+
+    return _mean_nll(log_wet, log_dry, alpha, beta, rain, threshold, eps)
 
 
 def bg_mean(params: torch.Tensor, threshold: float = WET_THRESHOLD) -> torch.Tensor:

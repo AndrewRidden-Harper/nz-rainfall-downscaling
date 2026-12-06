@@ -13,13 +13,11 @@ from scipy.interpolate import RegularGridInterpolator
 from torch import nn
 
 from nzrain.data import COARSE_LAT, COARSE_LON, FINE_LAT, FINE_LON
-from nzrain.losses import bernoulli_gamma_nll, bg_mean
+from nzrain.losses import PARAM_FLOOR, bernoulli_gamma_nll, bg_mean, distribution_parameters
 from nzrain.models import (
-    PARAM_FLOOR,
     DeepESD,
     UNet,
     build_model,
-    distribution_parameters,
     double_grid,
     predict_rain,
     resample_to_target,
@@ -638,3 +636,24 @@ def test_unet_treats_each_day_on_its_own():
     together = model(x, terrain, terrain64)
     alone = model(x[:1], terrain, terrain64)
     assert torch.allclose(together[:1], alone, atol=1e-5)
+
+
+@pytest.mark.parametrize("name", ["deepesd", "unet"])
+def test_raw_outputs_are_what_the_parameters_are_made_from(name):
+    """Check that each network also gives its outputs before they become parameters.
+
+    Training needs the raw numbers: the loss takes the logarithm of the chance
+    of rain from the raw output, where it is exact. With three outputs the
+    network's ordinary result is `distribution_parameters` of the raw outputs,
+    and with one output the two are the same.
+    """
+    torch.manual_seed(0)
+    x, terrain, terrain64 = random_inputs(2)
+
+    distribution = build_model(name, "bg")
+    raw = distribution.raw_outputs(x, terrain, terrain64)
+    assert raw.shape == (2, 3, 128, 128)
+    assert torch.equal(distribution(x, terrain, terrain64), distribution_parameters(raw))
+
+    single = build_model(name, "mse")
+    assert torch.equal(single(x, terrain, terrain64), single.raw_outputs(x, terrain, terrain64))

@@ -460,3 +460,56 @@ def test_deepesd_memorises_eight_days_with_the_distribution_loss():
     # The network that comes back holds the best epoch's weights.
     again = evaluate_loss(model, "bg", days, None, None)
     assert again == pytest.approx(best, rel=1e-5)
+
+
+def confidently_dry_network() -> DeepESD:
+    """Build a Bernoulli-gamma DeepESD that is almost certain of a dry day everywhere.
+
+    Returns
+    -------
+    DeepESD
+        A network with three outputs whose raw wet-or-dry output is close to
+        -60 at every cell, which is a chance of rain of about 1e-26.
+    """
+    torch.manual_seed(0)
+    model = DeepESD(n_out=3)
+
+    # The dense layer's offsets come in three blocks, one per output map. The
+    # first block is the wet-or-dry output: set it far on the dry side.
+    n_cells = model.out_hw[0] * model.out_hw[1]
+    with torch.no_grad():
+        model.out.bias[:n_cells] = -60.0
+    return model
+
+
+def test_loss_on_early_stopping_years_is_not_capped_for_a_confident_wrong_network():
+    """Check that a network sure of dry days is charged in full when it rains.
+
+    The log-probability of a wet day is the logarithm of the chance the network
+    gives it. A chance of 1e-26 has a logarithm of about -60, so the loss on
+    days when it rained everywhere must be about 60 or more. A loss worked out
+    from the rounded chance plus a small constant would stop near 14.
+    """
+    model = confidently_dry_network()
+
+    # Four days on which 5 mm fell at every cell.
+    days = make_period(torch.randn(4, 15, 16, 16), torch.full((4, 128, 128), 5.0))
+
+    assert evaluate_loss(model, "bg", days, None, None) > 50.0
+
+
+def test_training_charges_a_confident_wrong_network_in_full():
+    """Check that the training step uses the same uncapped loss.
+
+    One epoch with a learning rate so small that the weights do not move: the
+    fitting loss it records is then the loss of the network as it was built.
+    """
+    model = confidently_dry_network()
+    days = make_period(torch.randn(4, 15, 16, 16), torch.full((4, 128, 128), 5.0))
+
+    cfg = TrainConfig(
+        model="deepesd", kind="bg", lr=1e-12, max_epochs=1, batch_size=4, device="cpu"
+    )
+    history = train(cfg, model, days, days, None, None).history
+
+    assert history[0]["fit_loss"] > 50.0

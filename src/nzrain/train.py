@@ -35,7 +35,7 @@ import torch.nn.functional as F
 from torch import nn
 
 from nzrain.data import Period, load_static, load_training_split
-from nzrain.losses import bernoulli_gamma_nll
+from nzrain.losses import bernoulli_gamma_loss, bernoulli_gamma_nll
 from nzrain.models import KINDS, Kind, build_model
 from nzrain.runs import results_already_saved, run_name, save_run, settings_that_differ
 
@@ -209,6 +209,58 @@ def batch_loss(kind: Kind, out: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
     raise ValueError(f"Unknown kind of output: {kind!r}")
 
 
+def network_loss(
+    model: nn.Module,
+    kind: Kind,
+    x: torch.Tensor,
+    y: torch.Tensor,
+    terrain: torch.Tensor | None,
+    terrain64: torch.Tensor | None,
+) -> torch.Tensor:
+    """Run a network on a batch of days and measure how wrong it is, as one number.
+
+    This is the loss that training lowers and that early stopping watches.
+
+    Parameters
+    ----------
+    model : torch.nn.Module
+        The network: a `DeepESD` or a `UNet`.
+    kind : {"mse", "mae", "logmse", "bg"}
+        Which loss to use; see `TrainConfig`.
+    x : torch.Tensor, shape (B, 15, 16, 16)
+        Scaled inputs for B days, on the same device as the network.
+    y : torch.Tensor, shape (B, H, W)
+        The rainfall that fell on those days, in mm/day.
+    terrain : torch.Tensor or None
+        Terrain height, shape (1, H, W), for networks that use it.
+    terrain64 : torch.Tensor or None
+        Terrain height at half resolution, likewise.
+
+    Returns
+    -------
+    torch.Tensor, scalar
+        The loss, averaged over every day and grid cell in the batch, and
+        connected to the network's weights.
+
+    Notes
+    -----
+    For a single-value network the loss is `batch_loss` of the network's
+    output. For a distribution network it is computed from the outputs before
+    they are turned into parameters. The two routes give the same number for
+    outputs of ordinary size. They differ when a chance of rain is within
+    rounding of 0 or 1: only the raw output still says how far wrong the
+    network is, and so still gives a gradient (see
+    `losses.bernoulli_gamma_loss`).
+    """
+    if kind == "bg":
+        # `raw_outputs` is a method of both networks. `nn.Module` does not know
+        # of it, hence the note to the type checker.
+        out = model.raw_outputs(x, terrain, terrain64)  # ty: ignore[not-callable]
+        return bernoulli_gamma_loss(out, y)
+
+    return batch_loss(kind, model(x, terrain, terrain64), y)
+
+
 def evaluate_loss(
     model: nn.Module,
     kind: Kind,
@@ -261,7 +313,7 @@ def evaluate_loss(
             y = period.y[start : start + batch_size]
 
             # The block's mean loss, as an ordinary Python number (`.item()`).
-            loss = batch_loss(kind, model(x, terrain, terrain64), y).item()
+            loss = network_loss(model, kind, x, y, terrain, terrain64).item()
 
             # Weight it by the block's number of days, so that a short last block
             # counts for less. The total divided by all days is then the true mean.
@@ -430,10 +482,9 @@ def train(
 
             # 2. Forward pass: run the network on the batch. PyTorch records
             #    every calculation on the way, so that it can be traced back.
-            out = model(x, terrain, terrain64)
-
             # 3. The loss: one number that says how wrong the output is.
-            loss = batch_loss(cfg.kind, out, y)
+            #    `network_loss` does both steps.
+            loss = network_loss(model, cfg.kind, x, y, terrain, terrain64)
 
             # 4. Backward pass (backpropagation): go back through the recorded
             #    calculations and work out the gradient, which is, for every
