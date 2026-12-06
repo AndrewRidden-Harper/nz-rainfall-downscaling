@@ -275,7 +275,11 @@ For these reasons the numbers in the tables above cannot be set beside the paper
 
 The benchmark paper gives New Zealand scores for 40 entries in its Supplementary Figure S12, for the experiment and the test years used here. On the five scores that could be put in the paper's form, the four networks of this project are roughly comparable with those entries: their values lie in or close to the range of the paper's. A precise or detailed comparison is beyond the scope of this project, for the reasons listed under the table, and none is attempted. Nothing here ranks this project's models among the paper's, and nothing here says that a model of this project does better than one of the paper's.
 
-The scores in this table are not those of the main tables. They are computed from the same saved predictions and reduced as the paper's scorecards reduce them (`scripts/paper_form.py`). RMSE is the root of the mean squared error over all days and cells together. "Mean rainfall", "SDII" and "Rx1day" are each the root mean square over the grid cells of the map of that index's bias, in mm/day, mm/day and mm. RALSD is as in the main tables. All five are for the whole domain, and for all five a lower value is closer to the truth.
+![Five panels, one for each score: a box-and-whisker plot of the paper's 40 entries, and this project's five models as bars](figures/paper_scores.png)
+
+The five scores of the table below. In each panel the box-and-whisker plot sums up the paper's 40 entries: the box holds the middle half of them, the line in it is their median, and the whiskers reach their lowest and highest values. The shading and the dashed line carry the same range and median down the panel. A bar is one of this project's models: the mean of its 10 runs, with a line at its end that spans one standard deviation over the runs either side. Climatology has no runs. For all five scores a lower value is closer to the truth. The chart ranks nothing, and what limits the table limits the chart as well.
+
+The scores in the chart and the table are not those of the main tables. They are computed from the same saved predictions and reduced as the paper's scorecards reduce them (`scripts/paper_form.py`). RMSE is the root of the mean squared error over all days and cells together. "Mean rainfall", "SDII" and "Rx1day" are each the root mean square over the grid cells of the map of that index's bias, in mm/day, mm/day and mm. RALSD is as in the main tables. All five are for the whole domain, and for all five a lower value is closer to the truth.
 
 | | RMSE | Mean rainfall | SDII | Rx1day | RALSD |
 |---|---|---|---|---|---|
@@ -320,14 +324,15 @@ Sources:
 - The benchmark's code repository, whose functions compute the index maps: [WCRP-CORDEX/ml-benchmark](https://github.com/WCRP-CORDEX/ml-benchmark), under the MIT licence.
 - The paper's evaluation suite, which was read and not used: [jgonzalezab/cordex-bench-eval](https://github.com/jgonzalezab/cordex-bench-eval).
 
-To make the table again from the saved predictions:
+To make the table again from the saved predictions, and then the chart from the saved values:
 
 ```bash
 uv run python scripts/paper_form.py --runs runs/deepesd-mse-p15-seed? runs/unet-mse-seed? \
     runs/deepesd-bg-seed? runs/unet-bg-seed?
+uv run python scripts/paper_figure.py
 ```
 
-It writes `runs/paper_form.json`, which holds every run's values.
+The first writes `runs/paper_form.json`, which holds every run's values, and the second reads it.
 
 ### Findings: DeepESD against climatology
 
