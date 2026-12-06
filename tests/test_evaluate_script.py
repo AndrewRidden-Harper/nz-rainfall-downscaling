@@ -1,8 +1,8 @@
 """Tests for ``scripts/evaluate.py``: its command line, and what it saves.
 
-The script guards the test years: they are scored once per final model, so it
-must refuse a test period unless ``--final`` is given. The first tests only
-read the command line. The last ones run the whole script on the tiny made-up
+The script guards the test years: they are for models whose settings are
+final, so it must refuse a test period unless ``--final`` is given. The first
+tests only read the command line. The last ones run the whole script on the tiny made-up
 dataset, with a stand-in for the trained network.
 """
 

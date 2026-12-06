@@ -24,8 +24,8 @@ Climatology also predicts a distribution (the past days of the same month), so
 it gets maps of single draws too.
 
 By default the period is the early-stopping years, 1979 to 1980. The test
-periods are meant to be scored once, when a model's settings are final, so
-scoring one also needs ``--final``.
+periods are for models whose settings are final, so scoring one also needs
+``--final``.
 
 Usage:
     uv run python scripts/evaluate.py --run runs/deepesd-mse-seed0
@@ -117,7 +117,7 @@ def parse_args() -> argparse.Namespace:
     # them. So scoring them takes a deliberate extra word on the command line.
     if args.period != "val" and not args.final:
         parser.error(
-            "the test periods are scored once per final model: add --final to confirm "
+            "the test periods are for final models: add --final to confirm "
             "that this model's settings will not be changed after seeing the scores"
         )
 

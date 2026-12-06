@@ -305,7 +305,7 @@ Where this project's values sit:
 
 What limits this table:
 
-- **The test-period rain was withheld in the paper and is not withheld here.** The paper's groups did not have the rain of the test period until their predictions were evaluated (its sect. 2.3). The files used here hold it. Each final model of this project was scored on it once, after its settings had been fixed on other years, and the extra scores in this table changed no setting (`docs/design.md`).
+- **The test-period rain was withheld in the paper and is not withheld here.** The paper's groups did not have the rain of the test period until their predictions were evaluated (its sect. 2.3). The files used here hold it. Every setting of this project was fixed on other years, and the extra scores in this table changed no setting (`docs/design.md`).
 - **Single submissions against means of runs.** Each of the paper's entries is one submission, and the paper does not say whether its models were trained more than once. This project's values are means of 10 runs, and the brackets show how much single runs differ.
 - **The paper's models serve more than this one case.** They cover three regions, two variables and two experiments. The models here were made and tuned for one region, one variable and one experiment.
 - **The reductions were rebuilt, not run.** They follow the paper's Table 3 and what the paper's public evaluation scripts do, as read. That code was not run here. The maps of each index come from the benchmark repository's own functions.
@@ -435,7 +435,7 @@ Limitations:
 - **One regional climate model, one region, one variable.**
 - **Each cell is predicted separately.** A distribution is given for every cell, and nothing says how neighbouring cells or neighbouring days vary together. So no map drawn from the distributions is a realistic rain field.
 - **Small networks**, chosen so that all of the code can be read.
-- **The test-period rain was public here.** Each final model was scored on it once, after its settings were fixed on other years. The exceptions, none of which chose anything, are listed in `docs/design.md` ("Scored once").
+- **The test-period rain was public here.** Every setting was fixed on other years, and the test years were used for scoring only.
 - **Calibration is checked by one average only.**
 - **Nothing is scored on the warmer period, 2080 to 2099**, so nothing here says how these models behave in a changed climate.
 - **The intervals describe one source of uncertainty**, the choice of test years, for one simulation.
@@ -536,7 +536,7 @@ done
 uv run python scripts/draws_study.py --runs runs/unet-bg-seed? \
     --compare runs/unet-mse-seed? --draws-all-runs 50 100 200 500 1000
 
-# Score climatology and each run on the test years. This is done once per final model.
+# Score climatology and each run on the test years.
 uv run python scripts/evaluate.py --climatology --period test_hist --final
 for seed in 0 1 2 3 4 5 6 7 8 9; do
     uv run python scripts/evaluate.py --run runs/deepesd-mse-p15-seed$seed --period test_hist --final
