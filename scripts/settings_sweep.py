@@ -486,10 +486,24 @@ def saved_runs(path: Path) -> list[dict]:
     -------
     list of dict
         The runs in the file, or an empty list if there is no file.
+
+    Notes
+    -----
+    A copy of this script that saves a run empties the file and writes it
+    back (`add_run`). A read made at that moment would find the file empty or
+    half written. So the file is read under a shared lock: any number of
+    copies may read at once, and each waits while one is writing.
     """
-    if not path.exists() or path.stat().st_size == 0:
+    if not path.exists():
         return []
-    return json.loads(path.read_text())["runs"]
+
+    with path.open() as f:
+        # Wait here if another copy is writing. The lock is released when the
+        # file is closed at the end of this block.
+        fcntl.flock(f, fcntl.LOCK_SH)
+        text = f.read()
+
+    return json.loads(text)["runs"] if text else []
 
 
 def check_same_experiment(runs: list[dict], model: str, kind: str, max_epochs: int) -> None:
@@ -549,6 +563,12 @@ def add_run(path: Path, run: dict, facts: dict) -> bool:
         True if the run was added. False if the file already held a run with
         the same learning rate, patience and seed, which is then kept.
 
+    Raises
+    ------
+    SystemExit
+        If the file holds runs of another comparison (`check_same_experiment`).
+        Nothing is written.
+
     Notes
     -----
     Several copies of this script may be adding runs to the same file. To stop
@@ -557,6 +577,12 @@ def add_run(path: Path, run: dict, facts: dict) -> bool:
     waits at the lock until the first has finished. Two copies can also both
     find a run missing and both train it: the second to finish finds it in the
     file here, under the lock, and does not add it again.
+
+    Two different comparisons can also be started on one file while it is
+    still empty, and both then pass the check made before training. So that
+    check is made again here, under the lock, before the run is compared with
+    the ones saved: the second comparison to save stops, and its run is not
+    mixed in with the first's or taken for a repeat of one of them.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -571,6 +597,11 @@ def add_run(path: Path, run: dict, facts: dict) -> bool:
         f.seek(0)
         text = f.read()
         results = json.loads(text) if text else {"runs": []}
+
+        # Another comparison may have saved into this file since it was last
+        # checked: stop before its runs and this one are mixed.
+        kind = run.get("kind", "mse")
+        check_same_experiment(results["runs"], run["model"], kind, run["max_epochs"])
 
         # Another copy may have saved this setting and seed meanwhile: keep its run.
         key = (run["lr"], run["patience"], run["seed"])
@@ -624,8 +655,11 @@ def run_sweep(args: argparse.Namespace) -> None:
             for seed in args.seeds:
                 # Skip a run that is already in the file. The file is read
                 # afresh each time, because another copy of this script may
-                # have added runs to it.
-                done = {(r["lr"], r["patience"], r["seed"]) for r in saved_runs(args.save)}
+                # have added runs to it, and checked each time, because the
+                # copy may have been started for another comparison.
+                saved = saved_runs(args.save)
+                check_same_experiment(saved, args.model, args.kind, args.max_epochs)
+                done = {(r["lr"], r["patience"], r["seed"]) for r in saved}
                 if (lr, patience, seed) in done:
                     print(f"SKIP {lr} / {patience} / seed {seed}: already saved", flush=True)
                     continue

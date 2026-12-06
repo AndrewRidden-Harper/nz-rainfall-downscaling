@@ -5,9 +5,12 @@ the right answer can be worked out by hand.
 """
 
 import argparse
+import fcntl
 import importlib.util
 import json
 import sys
+import threading
+import time
 from pathlib import Path
 from types import ModuleType
 
@@ -400,3 +403,118 @@ def test_add_run_does_not_save_the_same_setting_twice(tmp_path):
     # Another seed of the same setting is a new run.
     assert script.add_run(path, made_up_run(1, 5, [3.0, 2.5]), {"model": "unet"}) is True
     assert len(script.saved_runs(path)) == 2
+
+
+def test_two_comparisons_that_start_on_one_empty_file_are_not_mixed(tmp_path):
+    """Check that a run is refused when another comparison saved first.
+
+    Two different comparisons can both be started on a file that is still
+    empty, and both then pass the check made before training. The check is
+    therefore made again when a run is saved, while the file is locked: the
+    second comparison to finish a run must stop, whatever its seed.
+    """
+    script = load_script()
+    path = tmp_path / "sweeps" / "shared.json"
+
+    # Both comparisons look at the empty file before they train.
+    script.check_same_experiment(script.saved_runs(path), "unet", "mse", 600)
+    script.check_same_experiment(script.saved_runs(path), "unet", "bg", 600)
+
+    # The squared-error comparison finishes a run first and saves it.
+    first = made_up_run(0, 5, [3.0, 2.0], kind="mse")
+    assert script.add_run(path, first, {"model": "unet", "kind": "mse"}) is True
+
+    # The other comparison's runs are refused: another seed, and the same seed
+    # (which must not be taken for a repeat of the first comparison's run).
+    for seed in (1, 0):
+        other = made_up_run(seed, 5, [1.5, 1.2], kind="bg")
+        with pytest.raises(SystemExit, match="another comparison"):
+            script.add_run(path, other, {"model": "unet", "kind": "bg"})
+
+    # The file still holds the first comparison's run and facts, and no more.
+    held = json.loads(path.read_text())
+    assert held["kind"] == "mse"
+    assert [(run["kind"], run["seed"]) for run in held["runs"]] == [("mse", 0)]
+
+
+def test_saved_runs_waits_while_another_copy_rewrites_the_file(tmp_path):
+    """Check that the file is not read while another copy is writing it.
+
+    A copy that saves a run empties the file and writes it back, holding the
+    file's lock. A second copy that read the file at that moment would find it
+    empty, and train again runs that are already saved. So the read waits for
+    the lock too.
+    """
+    script = load_script()
+    path = tmp_path / "unet.json"
+    script.add_run(path, made_up_run(0, 5, [3.0, 2.0]), {"model": "unet"})
+    text = path.read_text()
+
+    # Set when the writer below has emptied the file and still holds the lock.
+    emptied = threading.Event()
+
+    def rewrite() -> None:
+        """Empty the file under its lock, wait, and write the content back."""
+        with path.open("a+") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            f.seek(0)
+            f.truncate()
+            emptied.set()
+            time.sleep(0.3)
+            f.write(text)
+
+    writer = threading.Thread(target=rewrite)
+    writer.start()
+
+    # Read while the file is empty and locked.
+    emptied.wait()
+    runs = script.saved_runs(path)
+    writer.join()
+
+    # The read waited for the writer, and saw the run.
+    assert [run["seed"] for run in runs] == [0]
+
+
+def test_a_run_of_another_comparison_is_not_taken_for_one_already_done(tmp_path, monkeypatch):
+    """Check that the list of finished runs is checked each time it is read.
+
+    A run is skipped when the file already holds its learning rate, patience
+    and seed. If another comparison saved a run with the same three after the
+    first check, the run asked for would be skipped as done. The script must
+    stop instead.
+    """
+    script = load_script()
+    path = tmp_path / "sweeps" / "shared.json"
+
+    def load_and_let_another_save(data_dir: Path) -> tuple[None, None, None]:
+        """Stand in for loading the data: meanwhile another comparison saves a run."""
+        other = made_up_run(0, 15, [1.5, 1.2], kind="bg")
+        script.add_run(path, other, {"model": "unet", "kind": "bg"})
+        return None, None, None
+
+    def no_training(*args: object) -> dict:
+        """Stand in for a training run, which must not be reached."""
+        raise AssertionError("the run was trained")
+
+    # Everything that needs the data or the card is replaced.
+    monkeypatch.setattr(script, "load_training_split", load_and_let_another_save)
+    monkeypatch.setattr(script, "load_static", lambda data_dir: (None, None, None))
+    monkeypatch.setattr(script, "reference_losses", lambda fit, val: {})
+    monkeypatch.setattr(script, "git_commit", lambda: "abc")
+    monkeypatch.setattr(script, "train_once", no_training)
+
+    # The squared-error comparison asks for the same learning rate, patience and seed.
+    args = argparse.Namespace(
+        model="unet",
+        kind="mse",
+        lrs=[1e-3],
+        patience=[15],
+        seeds=[0],
+        max_epochs=600,
+        device="cpu",
+        shared=False,
+        data_dir=tmp_path,
+        save=path,
+    )
+    with pytest.raises(SystemExit, match="another comparison"):
+        script.run_sweep(args)
