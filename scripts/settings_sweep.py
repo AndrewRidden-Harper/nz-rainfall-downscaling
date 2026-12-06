@@ -492,8 +492,46 @@ def saved_runs(path: Path) -> list[dict]:
     return json.loads(path.read_text())["runs"]
 
 
-def add_run(path: Path, run: dict, facts: dict) -> None:
-    """Add one finished run to a results file.
+def check_same_experiment(runs: list[dict], model: str, kind: str, max_epochs: int) -> None:
+    """Stop if a results file holds runs of another comparison.
+
+    Parameters
+    ----------
+    runs : list of dict
+        The runs a results file already holds, as `saved_runs` gives them.
+    model : str
+        The network asked for now.
+    kind : str
+        Its kind of output, which sets the loss.
+    max_epochs : int
+        The limit on epochs asked for now.
+
+    Raises
+    ------
+    SystemExit
+        If a saved run has another network, kind or limit on epochs.
+
+    Notes
+    -----
+    A run counts as done when the file already holds its learning rate,
+    patience and seed. In a file from another comparison the same three could
+    belong to a different experiment: the runs asked for would be skipped, or
+    saved among the old ones. A record made before the kind was stored is a
+    squared-error run.
+    """
+    asked = (model, kind, max_epochs)
+    for run in runs:
+        saved = (run["model"], run.get("kind", "mse"), run["max_epochs"])
+        if saved != asked:
+            raise SystemExit(
+                f"The results file holds runs of another comparison: {saved[0]} / {saved[1]} with "
+                f"a limit of {saved[2]} epochs, where {asked[0]} / {asked[1]} with a limit of "
+                f"{asked[2]} was asked for. Give a new file with --save."
+            )
+
+
+def add_run(path: Path, run: dict, facts: dict) -> bool:
+    """Add one finished run to a results file, unless the file already has it.
 
     Parameters
     ----------
@@ -505,12 +543,20 @@ def add_run(path: Path, run: dict, facts: dict) -> None:
         Facts about the session to store beside the runs: the network's name,
         the reference losses, the device and the PyTorch version.
 
+    Returns
+    -------
+    bool
+        True if the run was added. False if the file already held a run with
+        the same learning rate, patience and seed, which is then kept.
+
     Notes
     -----
     Several copies of this script may be adding runs to the same file. To stop
     two of them writing at once and losing a run, the file is locked while it
     is read, added to and written back. A second copy that arrives meanwhile
-    waits at the lock until the first has finished.
+    waits at the lock until the first has finished. Two copies can also both
+    find a run missing and both train it: the second to finish finds it in the
+    file here, under the lock, and does not add it again.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -526,6 +572,11 @@ def add_run(path: Path, run: dict, facts: dict) -> None:
         text = f.read()
         results = json.loads(text) if text else {"runs": []}
 
+        # Another copy may have saved this setting and seed meanwhile: keep its run.
+        key = (run["lr"], run["patience"], run["seed"])
+        if any((r["lr"], r["patience"], r["seed"]) == key for r in results["runs"]):
+            return False
+
         # Add the session's facts and the new run.
         results.update(facts)
         results["runs"].append(run)
@@ -534,6 +585,8 @@ def add_run(path: Path, run: dict, facts: dict) -> None:
         f.seek(0)
         f.truncate()
         f.write(json.dumps(results, indent=1))
+
+    return True
 
 
 def run_sweep(args: argparse.Namespace) -> None:
@@ -546,6 +599,9 @@ def run_sweep(args: argparse.Namespace) -> None:
         ``seeds``, ``max_epochs``, ``device``, ``shared``, ``data_dir`` and
         ``save``.
     """
+    # A file that holds another comparison's runs must not be continued.
+    check_same_experiment(saved_runs(args.save), args.model, args.kind, args.max_epochs)
+
     # Note the code's version now, before the long run, for the record.
     commit = git_commit()
 
@@ -594,7 +650,9 @@ def run_sweep(args: argparse.Namespace) -> None:
                 run["shared_card"] = args.shared
 
                 # Save straight away, so that an interruption loses one run at most.
-                add_run(args.save, run, facts)
+                if not add_run(args.save, run, facts):
+                    print(f"NOT SAVED {lr} / {patience} / seed {seed}: saved meanwhile", flush=True)
+                    continue
 
                 # A one-line summary, without the long per-epoch lists.
                 summary = {k: v for k, v in run.items() if not isinstance(v, list)}

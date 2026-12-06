@@ -350,3 +350,53 @@ def test_the_comparison_falls_back_to_the_processor(has_card, expected, monkeypa
     script.main()
 
     assert seen[0].device == expected
+
+
+def test_a_results_file_of_another_experiment_is_refused():
+    """Check that a comparison is not continued in another comparison's file.
+
+    A run counts as done when the file already holds its learning rate,
+    patience and seed. If the file held runs of another network, another loss
+    or another limit on epochs, the runs asked for would be skipped as done,
+    or mixed in with the old ones. The script must stop instead.
+    """
+    script = load_script()
+
+    # A file with one run: a U-Net trained with squared error, limit 600.
+    saved = [made_up_run(0, 5, [3.0, 2.0], kind="mse")]
+
+    # The same experiment may go on, and an empty file is anyone's.
+    script.check_same_experiment(saved, "unet", "mse", 600)
+    script.check_same_experiment([], "deepesd", "bg", 300)
+
+    # A record from before the kind was stored is a squared-error run.
+    script.check_same_experiment([made_up_run(0, 5, [3.0, 2.0])], "unet", "mse", 600)
+
+    # Another network, another loss or another limit: refused, each in turn.
+    others = (("deepesd", "mse", 600), ("unet", "bg", 600), ("unet", "mse", 300))
+    for model, kind, max_epochs in others:
+        with pytest.raises(SystemExit, match="another comparison"):
+            script.check_same_experiment(saved, model, kind, max_epochs)
+
+
+def test_add_run_does_not_save_the_same_setting_twice(tmp_path):
+    """Check that a setting and seed already in the file is not added again.
+
+    Two copies of the script can both find a run missing and both train it.
+    The second to finish must not add a duplicate: the check is made again
+    while the file is locked, and the run already saved is kept.
+    """
+    script = load_script()
+    path = tmp_path / "sweeps" / "unet.json"
+
+    assert script.add_run(path, made_up_run(0, 5, [3.0, 2.0]), {"model": "unet"}) is True
+    assert script.add_run(path, made_up_run(0, 5, [9.0, 8.0]), {"model": "unet"}) is False
+
+    # One run, and it is the first.
+    runs = script.saved_runs(path)
+    assert len(runs) == 1
+    assert runs[0]["best_val"] == 2.0
+
+    # Another seed of the same setting is a new run.
+    assert script.add_run(path, made_up_run(1, 5, [3.0, 2.5]), {"model": "unet"}) is True
+    assert len(script.saved_runs(path)) == 2
