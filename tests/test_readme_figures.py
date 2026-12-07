@@ -19,7 +19,8 @@ import pytest
 
 from nzrain.models import build_model
 
-SCRIPTS = Path(__file__).parents[1] / "scripts"
+REPO = Path(__file__).parents[1]
+SCRIPTS = REPO / "scripts"
 
 
 def load_script(name: str) -> ModuleType:
@@ -75,16 +76,27 @@ def made_up_summary() -> dict:
     dict
         Five models, each with a mean CRPS over the domain (5 down to 1) and
         over land (twice that), and a bias of the wettest day of the year of
-        minus ten times its CRPS.
+        minus ten times its CRPS. The CRPS skill against the first model is
+        one minus the model's CRPS over the first model's: 0, 0.2, 0.4, 0.6
+        and 0.8 over both areas.
     """
     names = ["climatology", "deepesd-mse-p15", "unet-mse", "deepesd-bg", "unet-bg"]
     models = {}
     for k, name in enumerate(names):
         value = 5.0 - k
+        skill = {"mean": 1 - value / 5.0}
         models[name] = {
             "summary": {
-                "domain": {"crps": {"mean": value}, "bias_rx1day": {"mean": -10 * value}},
-                "land": {"crps": {"mean": 2 * value}, "bias_rx1day": {"mean": -20 * value}},
+                "domain": {
+                    "crps": {"mean": value},
+                    "bias_rx1day": {"mean": -10 * value},
+                    "skill": skill,
+                },
+                "land": {
+                    "crps": {"mean": 2 * value},
+                    "bias_rx1day": {"mean": -20 * value},
+                    "skill": skill,
+                },
             }
         }
     return {"models": models}
@@ -175,6 +187,43 @@ def test_a_summary_without_one_of_the_models_is_refused(script: ModuleType) -> N
     with pytest.raises(SystemExit) as stopped:
         script.chart_groups(summary, "domain")
     assert "unet-bg" in str(stopped.value.code)
+
+
+def test_the_skill_chart_has_the_four_networks_and_not_the_baseline(script: ModuleType) -> None:
+    """Each bar is a network's mean CRPS skill against climatology, in two groups.
+
+    Climatology's skill against itself is zero by definition, so it has no row.
+    """
+    groups = script.skill_groups(made_up_summary(), "land")
+    assert [(heading, colour) for heading, colour, _ in groups] == [
+        ("One value per cell", script.BLUE),
+        ("A distribution per cell", script.ORANGE),
+    ]
+    values = [(label, round(value, 6)) for _, _, rows in groups for label, value in rows]
+    assert values == [("DeepESD", 0.2), ("U-Net", 0.4), ("DeepESD", 0.6), ("U-Net", 0.8)]
+
+
+def test_the_readme_gives_the_highest_skill_as_the_chart_shows_it() -> None:
+    """The README's sentence on the highest skill holds the two numbers of the saved summary.
+
+    The model named is the one with the highest skill over both areas, and
+    the numbers have two decimal places, as the short table writes them.
+    """
+    summary = json.loads((REPO / "runs" / "summary_test_hist.json").read_text())
+
+    def skill(name: str, area: str) -> float:
+        return summary["models"][name]["summary"][area]["skill"]["mean"]
+
+    networks = ["deepesd-mse-p15", "unet-mse", "deepesd-bg", "unet-bg"]
+    assert max(networks, key=lambda name: skill(name, "domain")) == "unet-bg"
+    assert max(networks, key=lambda name: skill(name, "land")) == "unet-bg"
+
+    sentence = (
+        "The highest is the Bernoulli-gamma U-Net's, "
+        f"{skill('unet-bg', 'domain'):.2f} over the whole area "
+        f"and {skill('unet-bg', 'land'):.2f} over land."
+    )
+    assert sentence in (REPO / "README.md").read_text()
 
 
 def test_the_shortfall_is_the_bias_of_the_wettest_day_with_its_sign_turned(
@@ -328,6 +377,15 @@ def test_the_chart_is_drawn_from_a_made_up_summary(script: ModuleType, tmp_path:
     """The chart of CRPS is drawn to a file 11 inches wide."""
     out = tmp_path / "crps.png"
     script.draw_crps(out, made_up_summary())
+    assert drawn_width(out) == 1760
+
+
+def test_the_skill_chart_is_drawn_from_a_made_up_summary(
+    script: ModuleType, tmp_path: Path
+) -> None:
+    """The chart of the CRPS skill is drawn to a file 11 inches wide."""
+    out = tmp_path / "skill.png"
+    script.draw_skill(out, made_up_summary())
     assert drawn_width(out) == 1760
 
 

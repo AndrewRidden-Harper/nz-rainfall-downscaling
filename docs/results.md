@@ -6,6 +6,10 @@ Every number here comes from the files under `runs/`; the commands that produced
 
 Scores on the 7,300 days of 1981 to 2000:
 
+![Seven rows of bar charts, one for each score of the table: the five models over the whole area and over land, with a box-and-whisker plot of each network's 10 runs](figures/scores.png)
+
+The scores of the table below as a chart. Each bar ends at the number in the table, and the two panels of a score share one scale. Over the end of a network's bar lies a box-and-whisker plot of its 10 runs: the box holds the middle half of them, the line in it is their median, and the whiskers reach the lowest and the highest run. Where no box can be seen, the runs differ by less than the width of its lines. `scripts/scores_figure.py` draws the chart from the same saved scores as the table.
+
 | Score | Climatology | DeepESD | U-Net | Bernoulli-gamma DeepESD | Bernoulli-gamma U-Net |
 |---|---|---|---|---|---|
 | CRPS (mm/day) | 2.60 / 3.99 | 2.36 / 3.26 | 2.08 / 2.91 | 1.56 / 2.13 | 1.47 / 2.04 |
@@ -580,6 +584,13 @@ uv run python scripts/figures.py --period test_hist --suffix five \
     runs/deepesd-bg-seed0 --distribution-run runs/deepesd-bg-seed0
 uv run python scripts/task_figure.py --run runs/unet-bg-seed0 --period test_hist
 uv run python scripts/readme_figures.py --run runs/unet-bg-seed0
+
+# The short table and the loss study's table as charts, the diagrams of the
+# two architectures, and the charts of the training curves, the timing, the
+# number of draws and the comparisons of settings.
+uv run python scripts/scores_figure.py
+uv run python scripts/architecture_figure.py
+uv run python scripts/study_figures.py
 ```
 
 Training on the graphics card is not exactly repeatable, so a new set of runs will give slightly different numbers. Each run's settings, training curve and scores are in `runs/<name>/`, and `runs/summary_test_hist.json` holds every number in the tables together with each run's own score.

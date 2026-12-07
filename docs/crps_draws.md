@@ -71,6 +71,10 @@ The skill score is 1 minus a model's CRPS divided by climatology's, so an error 
 
 This section is written by hand; `scripts/draws_study.py` keeps it when it writes the tables above again.
 
+![Two panels, the whole area and land only: how much too high the estimate is and its noise between seeds, falling as the number of draws grows, beside the spread between training runs](figures/crps_draws.png)
+
+The two errors of the first run's estimate against the number of draws, with the spread between training runs beside them. Both scales are logarithmic. `scripts/study_figures.py` draws the chart from the saved numbers of the tables above.
+
 **1,000 draws for every day and cell, drawn with seed 0.** Both numbers are constants in `nzrain.evaluate` (`CRPS_DRAWS`, `CRPS_DRAWS_SEED`). The tables above, made on the early-stopping years, show that this is enough.
 
 - **Noise is not what limits the estimate.** Even with 10 draws, changing the seed of the draws moves the estimate by 0.00021 mm/day over the domain, because the score is a mean over 12 million cell-days. With 1,000 draws it moves by 0.00002 (0.00004 over land).

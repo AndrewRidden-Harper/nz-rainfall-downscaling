@@ -100,6 +100,10 @@ on the same two years, and not all of it would carry over to other years.
 
 This section is written by hand; `scripts/settings_sweep.py report` keeps it when it writes the tables above again.
 
+![A row for each setting of the Bernoulli-gamma DeepESD: a dot for each run's lowest early-stopping loss, and a line at the mean of the setting's runs](figures/sweep_deepesd_bg.png)
+
+The table of the lowest early-stopping loss by setting as a chart. Each dot is the lowest early-stopping loss of one run. The line across a row is the mean of the setting's runs, and the number at the end of the row is that mean. A cross stands for the dead runs of a setting, with their number beside it. `scripts/study_figures.py` draws the chart from the saved runs.
+
 **DeepESD with the Bernoulli-gamma output: learning rate 1e-4, patience 30, 10 runs (seeds 0 to 9), limit 300 epochs.**
 
 The choice was made on the early-stopping years, 1979 to 1980, from the 25 runs above. The grid of learning rates is the one of DeepESD's first comparison (`docs/lr_sweep.md`).

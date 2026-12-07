@@ -85,6 +85,10 @@ on the same two years, and not all of it would carry over to other years.
 
 This section is written by hand; `scripts/settings_sweep.py report` keeps it when it writes the tables above again.
 
+![A row for each setting of the U-Net trained on squared error on log(1 + rain): a dot for each run's lowest early-stopping loss, and a line at the mean of the setting's runs](figures/sweep_unet_logmse.png)
+
+The table of the lowest early-stopping loss by setting as a chart. Each dot is the lowest early-stopping loss of one run. The line across a row is the mean of the setting's runs, and the number at the end of the row is that mean. `scripts/study_figures.py` draws the chart from the saved runs.
+
 **U-Net trained with squared error on log(1 + rain): learning rate 3e-3, patience 30, 5 runs (seeds 0 to 4), limit 300 epochs.** These runs belong to the side study of the loss (`docs/loss_study.md`) and are scored on the early-stopping years only.
 
 - The rule is the one written out in `docs/unet_bg_sweep.md`, applied to this loss's own value on the early-stopping years.

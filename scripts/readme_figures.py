@@ -1,6 +1,6 @@
 """Draw the figures of the README's sections.
 
-Five figures are written, as PNG files:
+Six figures are written, as PNG files:
 
 - ``baseline.png``: the rain that fell on three days of one month (the driest,
   the median and the wettest, by mean rain over land), and beside them the one
@@ -15,6 +15,9 @@ Five figures are written, as PNG files:
   the rain that fell. The day is the month's median day unless one is named.
 - ``crps.png``: the mean CRPS of the five models on the test years, read from
   the summary that ``scripts/summarise.py`` saved.
+- ``skill.png``: the CRPS skill of the four networks against climatology, from
+  the same summary, on a scale from 0 (no better than climatology) to 1 (a
+  perfect prediction).
 - ``shortfall.png``: the month's wettest day close up, the rain that fell
   beside the mean of the same run's distributions, and by how much each model
   makes the wettest day of the year too weak, from the same summary.
@@ -383,6 +386,28 @@ def shortfall_groups(summary: dict) -> list[tuple[str, str, list[tuple[str, floa
         (heading, colour, [(label, -bias) for label, bias in rows])
         for heading, (_, colour, rows) in zip(SHORTFALL_HEADINGS, groups, strict=True)
     ]
+
+
+def skill_groups(summary: dict, area: str) -> list[tuple[str, str, list[tuple[str, float]]]]:
+    """Give the rows of the chart of the CRPS skill for one area: the four networks.
+
+    Parameters
+    ----------
+    summary : dict
+        The summary of a period's scores, as ``scripts/summarise.py`` saves it.
+    area : {"domain", "land"}
+        The area the scores are averaged over.
+
+    Returns
+    -------
+    list of tuple
+        The groups of `chart_groups` without the first: for each of the two
+        kinds of network its heading, its colour, and for each of its models
+        the name for people and the mean of the skill over its runs.
+        Climatology has no row, because its skill against itself is zero by
+        definition.
+    """
+    return chart_groups(summary, area, "skill")[1:]
 
 
 def cells_in_window(
@@ -1115,6 +1140,47 @@ def draw_crps(out_path: Path, summary: dict) -> None:
         plt.close(fig)
 
 
+def draw_skill(out_path: Path, summary: dict) -> None:
+    """Draw the CRPS skill of the four networks as bars, for the whole area and for land.
+
+    The skill is one minus a network's CRPS over climatology's. The scale
+    runs from 0, a network no better than climatology, to 1, a prediction
+    that is exactly right, so a bar's length is how far the network has come
+    from the one to the other.
+
+    Parameters
+    ----------
+    out_path : pathlib.Path
+        Where to write the PNG file.
+    summary : dict
+        The summary of the test years' scores, as ``scripts/summarise.py`` saves it.
+    """
+    # All lengths in inches, as in `draw_crps`. There is more room on the
+    # right, for the "1" under the end of the scale.
+    height, left, gap, right, foot, head = 3.38, 2.06, 0.4, 0.2, 0.64, 0.34
+    panel_w, panel_h = (WIDTH - left - gap - right) / 2, height - foot - head
+
+    # The figure's settings, put back as they were once it is drawn.
+    with plt.rc_context():
+        apply_style()
+        fig = plt.figure(figsize=(WIDTH, height))
+        for k, (area, area_name) in enumerate(AREAS):
+            x = left + k * (panel_w + gap)
+            ax = fig.add_axes((x / WIDTH, foot / height, panel_w / WIDTH, panel_h / height))
+
+            # The models' names are written once, beside the left panel.
+            draw_bars(ax, skill_groups(summary, area), 1.0, decimals=2, names=k == 0)
+
+            # The whole scale of the skill, whatever the bars' lengths.
+            ax.set_xlim(0, 1)
+            ax.set_xticks([0, 0.25, 0.5, 0.75, 1], ["0", "0.25", "0.5", "0.75", "1"])
+            ax.set_title(area_name, loc="left", fontsize=HEADING, fontweight="bold", pad=8)
+            ax.set_xlabel("CRPS skill against climatology (1 is perfect)", color=INK_2)
+
+        fig.savefig(out_path, dpi=DPI)
+        plt.close(fig)
+
+
 def draw_shortfall(
     out_path: Path,
     day: CloseUp,
@@ -1256,7 +1322,7 @@ def predict_distribution_day(
 
 
 def main() -> None:
-    """Draw the five figures, as asked on the command line."""
+    """Draw the six figures, as asked on the command line."""
     parser = argparse.ArgumentParser(description="Draw the figures of the README's sections.")
     parser.add_argument(
         "--run",
@@ -1361,6 +1427,8 @@ def main() -> None:
     summary = json.loads(args.summary.read_text())
     draw_crps(args.out_dir / "crps.png", summary)
     print(f"wrote {args.out_dir / 'crps.png'}")
+    draw_skill(args.out_dir / "skill.png", summary)
+    print(f"wrote {args.out_dir / 'skill.png'}")
 
     # -------------------------------------------------- where it falls short
 

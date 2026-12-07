@@ -84,6 +84,10 @@ The runs:
 
 This section is written by hand; `scripts/loss_study.py` keeps it when it writes the tables above again. "The larger spread" below is the larger of the two standard deviations over runs being compared. There are no intervals from resampling years here, so the rule for "does better" in `docs/results.md` cannot be applied; a gap is only set against the spread between runs.
 
+![Eight rows of bar charts, one for each score of the tables: the U-Net under the three losses over the whole area and over land, with a box-and-whisker plot of each loss's runs](figures/loss_study.png)
+
+The two tables of "The U-Net under each loss" as a chart. Each bar ends at the mean in the table, and the box-and-whisker plot over its end shows the runs. `scripts/scores_figure.py` draws the chart from the study's saved numbers.
+
 What changed:
 
 - **MAE falls under both new losses, and absolute error gives the lowest.** 1.863 mm/day against 2.067 over the domain, lower by 0.203, about six times the larger spread; with the log loss 1.911, lower by 0.155. Over land 2.553 and 2.665 against 2.826. Absolute error is the loss that aims at this score.

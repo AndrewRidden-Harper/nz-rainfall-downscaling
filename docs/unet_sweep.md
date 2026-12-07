@@ -210,6 +210,12 @@ Each cell gives a run's lowest early-stopping loss, and in brackets the epochs r
 
 This section is written by hand; `scripts/settings_sweep.py report` keeps it when it writes the tables above again.
 
+![A row for each setting of the U-Net: a dot for each run's lowest early-stopping loss, and a line at the mean of the setting's runs](figures/sweep_unet.png)
+
+![A row for each setting of DeepESD: a dot for each run's lowest early-stopping loss, and a line at the mean of the setting's runs](figures/sweep_deepesd.png)
+
+The two tables of the lowest early-stopping loss by setting as charts: the U-Net's, and then DeepESD's. Each dot is the lowest early-stopping loss of one run. The line across a row is the mean of the setting's runs, and the number at the end of the row is that mean. `scripts/study_figures.py` draws both charts from the saved runs.
+
 **U-Net with squared error: learning rate 1e-3, patience 15, 10 runs (seeds 0 to 9), limit 300 epochs.**
 
 - The rule was set before the comparison was run: take the setting with the lowest mean loss over the seeds; if two settings are within the spread between seeds, take the one further from any setting at which runs failed.

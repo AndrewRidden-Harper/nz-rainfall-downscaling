@@ -58,6 +58,16 @@ The split is by whole years, not random days, because neighbouring days are corr
    - α (shape) and β (scale) of a gamma distribution for the amount above 1 mm, each through a softplus plus a small floor so they stay positive.
 5. **DeepESD, Bernoulli-gamma.** DeepESD with a dense layer that gives three values per cell in place of one, turned into p, α and β by the same step as in the U-Net: 12,650,365 parameters, of which 12,632,064 are in the dense layer. The design is not new: the benchmark paper's DeepESD-IDL entry is DeepESD trained with a Bernoulli-gamma loss (its sect. 2.3.1). It was added on 5 December 2026, after the other models had been scored, so that the two networks can each be seen with the two kinds of output.
 
+![DeepESD: the 15 input maps, three convolutions on the coarse grid, and a dense layer to the fine grid](figures/deepesd.png)
+
+DeepESD. Each box is a set of maps: how many there are, and the rows and columns of each. Three convolutions work on the coarse grid, and one dense layer gives every cell of the fine grid its own weighted sum of the last coarse map.
+
+![The U-Net: the grid halved twice and doubled twice with skip connections, read off over the area of the rainfall, and doubled twice more with the terrain joined on](figures/unet.png)
+
+The U-Net. The grid is halved twice and doubled twice, and the maps of the way down are joined on again on the way up. The maps are then read off over the area of the rainfall and doubled twice more, with the terrain joined on at the two finest grids. The drawing at the top left shows the grid of the inputs and the area of the rainfall to scale.
+
+`scripts/architecture_figure.py` draws both diagrams. The numbers in them are read from the networks as the package builds them.
+
 ## Losses
 
 - **Mean squared error** for DeepESD and the first U-Net.
@@ -81,6 +91,10 @@ The split is by whole years, not random days, because neighbouring days are corr
 - Training loop written by hand in plain PyTorch.
 - **Repeat runs:** each network is trained at least 3 times from different random seeds, and more if feasible: about 10 if a run takes under about 5 minutes. DeepESD is trained 10 times (seeds 0 to 9): a run took under a minute with patience 5, and one to two minutes with patience 15. The U-Net with squared error is also trained 10 times: at its chosen settings a run in the comparison took 36 to 53 passes of about 2.2 seconds each (`docs/timing.md`), about two minutes. The U-Net with the Bernoulli-gamma output is trained 10 times as well: at its chosen settings a run in the comparison took about two minutes. So is DeepESD with the Bernoulli-gamma output, whose runs in its comparison took about three minutes. Scores are reported as the mean and range (or standard deviation, with 5 or more runs). One model is said to do better than another only when the gap is larger than this spread.
 - Each run saves, under `runs/<name>/`: its settings, random seed, Git commit, training curve and scores. Model weights are kept locally and not committed. A set of runs can carry a tag in its name (`--tag p15` gives `runs/deepesd-mse-p15-seed0`), so that two sets of runs of one network sit side by side, and the training command refuses to write a run into a folder that already holds a run with different settings, or a run that already has weights or scores: training on the card does not give the same weights twice, so a repeat would leave the old scores beside new weights.
+
+![Four panels, one for each network: the early-stopping loss of its 10 runs against the epoch, with a dot at each run's lowest loss](figures/training_curves.png)
+
+The early-stopping loss of the 40 final runs after each epoch. Each line is one run, and the dot is its lowest loss, whose weights are kept. A run ends when its loss has not fallen for as many epochs as its patience. The two panels of a row are trained with the same loss and share its scale. `scripts/study_figures.py` draws the chart from the runs' training records.
 
 ## Evaluation on 1981 to 2000
 

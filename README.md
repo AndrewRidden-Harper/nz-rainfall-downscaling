@@ -24,6 +24,18 @@ There are two architectures: DeepESD, the network from the training example in t
 
 More: [the models and how they were trained](docs/design.md#models).
 
+## The two architectures
+
+![DeepESD: the 15 input maps, three convolutions on the coarse grid, and a dense layer to the fine grid](docs/figures/deepesd.png)
+
+DeepESD has three convolutions on the coarse grid, then one dense layer that gives every cell of the fine grid its own weights.
+
+![The U-Net: the grid halved twice and doubled twice with skip connections, read off over the area of the rainfall, and doubled twice more with the terrain joined on](docs/figures/unet.png)
+
+The U-Net uses convolutions throughout. It halves the grid twice and doubles it twice, then reads the maps off over the area of the rainfall and doubles them twice more, with the terrain joined on.
+
+More: [the models and how they were trained](docs/design.md#models).
+
 ## A distribution for every cell
 
 ![One day: a map of the chance of rain, and along one line of cells the range the network gives and the rain that fell](docs/figures/distribution.png)
@@ -39,6 +51,14 @@ More: [findings 14 to 21](docs/results.md#findings-the-two-bernoulli-gamma-netwo
 CRPS puts a single value and a distribution on one scale: for a single value it is the mean absolute error, and a distribution is rewarded for a spread that holds the truth. Climatology is scored as a distribution too: the rain of that calendar month's days in the training years. Each step lowers it, and predicting a distribution lowers it most.
 
 More: [the scores](docs/results.md#the-scores-in-short).
+
+## Skill against climatology
+
+![The CRPS skill of the four networks against climatology, over the whole area and over land](docs/figures/skill.png)
+
+Skill is the share of climatology's CRPS that a network removes: 0 is no better than climatology, and 1 is a perfect prediction. The highest is the Bernoulli-gamma U-Net's, 0.44 over the whole area and 0.49 over land.
+
+More: [the scores as a chart](docs/results.md#the-scores-in-short).
 
 ## Where it falls short
 
@@ -80,6 +100,8 @@ uv run python scripts/evaluate.py --run runs/unet-bg-mine-seed0
 - **The commands behind every score** are at the end of each section of [`docs/results.md`](docs/results.md).
 
 ## Processor against graphics card
+
+![The seconds for one epoch on the processor and on the graphics card, for DeepESD and for the U-Net](docs/figures/timing.png)
 
 At the batch size used for training, one pass through the training data was about 5 times faster on the graphics card than on the processor for DeepESD, and about 28 times faster for the U-Net. A training run of each final network took one to four minutes on the card. These are times on one machine, with an AMD Ryzen 7 9800X3D and an NVIDIA RTX 5080, for two small networks.
 
